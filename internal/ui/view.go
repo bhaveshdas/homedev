@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -53,6 +54,10 @@ DOCKER
   u  compose up     D  compose down
   C  cleanup and memory
   tab 4: enter start/stop, v logs, a shell
+
+LOGS (tab 6, l)
+  j k scroll  / search  , . switch
+  y copy      G follow
 
 PORTS AND LEFTOVERS
   K  kill (tab 5)   z  leftovers
@@ -110,6 +115,15 @@ func (m *model) View() string {
 		}
 	}
 	head := title.Render(" lazydev ") + dim.Render(fmt.Sprintf(" %d projects · %d running · %d ports", len(m.projects), running, len(m.sys.listeners)))
+	failed := 0
+	for _, x := range m.sys.all {
+		if x.Failed {
+			failed++
+		}
+	}
+	if failed > 0 {
+		head += red.Render(fmt.Sprintf("  %d failed", failed))
+	}
 	if n := len(m.sys.leftovers); n > 0 {
 		head += yellow.Render(fmt.Sprintf("  %d leftover (z)", n))
 	}
@@ -131,6 +145,8 @@ func (m *model) View() string {
 		dot := dim.Render("○")
 		if m.running(x) {
 			dot = green.Render("●")
+		} else if slices.ContainsFunc(m.sys.all, func(b bg) bool { return b.Dir == x.Path && b.Failed }) {
+			dot = red.Render("✗")
 		}
 		var mark string
 		g := m.git[x.Path]
@@ -160,8 +176,15 @@ func (m *model) View() string {
 	rat := 0
 	switch {
 	case m.review != nil:
+		var all []string
 		for _, l := range m.review {
-			right = append(right, strings.Split(ansi.Hardwrap(l, rw-4, true), "\n")...)
+			all = append(all, strings.Split(ansi.Hardwrap(l, rw-4, true), "\n")...)
+		}
+		if rows := h - 3; len(all) > h-2 {
+			m.reviewTop = min(m.reviewTop, len(all)-rows)
+			right = append([]string{yellow.Render(fmt.Sprintf("j k to read it all (%d more lines)", len(all)-rows-m.reviewTop))}, all[m.reviewTop:]...)
+		} else {
+			m.reviewTop, right = 0, all
 		}
 	case m.showLeft:
 		right, rat = m.leftoverView()
@@ -258,6 +281,15 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 		for _, x := range m.sys.procs {
 			if x.Dir == p.Path {
 				add(field("running", green.Render(x.Command)+fmt.Sprintf("  pid %d", x.PID)))
+			}
+		}
+		for _, x := range m.sys.all {
+			if x.Dir == p.Path && !x.Alive {
+				st := dim.Render(x.State())
+				if x.Failed {
+					st = red.Render(x.State())
+				}
+				add(field("last run", x.Command+" "+st+dim.Render("  6 for log, S to clear")))
 			}
 		}
 		for _, l := range m.listeners(p) {
@@ -358,15 +390,7 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 			add(dim.Render("no notes yet"))
 		}
 	case tabLogs:
-		f := logFile(p)
-		if f == "" {
-			add(dim.Render("no logs yet: press s to start the project"))
-			break
-		}
-		add(dim.Render("L follow full screen"))
-		for _, l := range core.Tail(f, max(1, height-1)) {
-			add(core.Sanitize(ansi.Strip(l)))
-		}
+		add(m.logTab(p, height)...)
 	}
 	return
 }

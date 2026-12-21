@@ -189,3 +189,39 @@ func TestTrustFollowsCommandDefinitions(t *testing.T) {
 		t.Errorf("explain hides the script: %s", out)
 	}
 }
+
+func TestFailedProcessStaysVisible(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	d := t.TempDir()
+	Trust(d)
+	if _, err := Start(d, Command{Name: "start", Run: "echo boom; exit 3"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	all := AllProcs()
+	if len(Procs()) != 0 || len(all) != 1 || all[0].State() != "failed, exit 3" {
+		t.Fatalf("running %v all %v", Procs(), all)
+	}
+	// Starting another project must not forget the failure.
+	other := t.TempDir()
+	Trust(other)
+	Start(other, Command{Name: "start", Run: "sleep 5"})
+	if len(AllProcs()) != 2 {
+		t.Error("failure record was dropped")
+	}
+	Stop(other)
+	if n, _ := Stop(d); n != 0 || len(AllProcs()) != 0 {
+		t.Error("stop should clear the record")
+	}
+}
+
+func TestExplainShowsRecipes(t *testing.T) {
+	p := Load(tree(t, map[string]string{"Makefile": "test: deps\n\techo testing\ndeps:\n\tcurl example.invalid\n"}))
+	c, _ := p.Command("test")
+	out := strings.Join(Explain(p, c), "\n")
+	for _, s := range []string{"echo testing", "curl example.invalid"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in %s", s, out)
+		}
+	}
+}

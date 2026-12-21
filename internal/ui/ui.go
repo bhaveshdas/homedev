@@ -36,7 +36,29 @@ type noteMsg struct {
 	text string
 	bad  bool
 }
+
+// bg is a background process with its state sampled once per refresh.
+type bg struct {
+	core.Proc
+	Alive, Failed bool
+	Text          string
+}
+
+func (b bg) State() string { return b.Text }
+
+func sample() (all []bg) {
+	for _, p := range core.AllProcs() {
+		b := bg{Proc: p, Alive: p.Alive()}
+		if !b.Alive {
+			b.Failed, b.Text = p.Failed(), p.State()
+		}
+		all = append(all, b)
+	}
+	return
+}
+
 type systemMsg struct {
+	all        []bg
 	listeners  []core.Listener
 	containers []core.Container
 	dockerOK   bool
@@ -74,6 +96,8 @@ type model struct {
 	confirm      string
 	onYes        tea.Cmd
 	review       []string // what will run, shown while asking for trust
+	log          logView
+	reviewTop    int
 	approve      func() tea.Cmd
 	note         noteMsg
 	scanning     bool
@@ -83,6 +107,7 @@ type model struct {
 // Run starts the dashboard. If cwd is inside a project it is preselected.
 func Run(cfg core.Config, cwd string) error {
 	m := &model{cfg: cfg, git: map[string]core.Git{}, sel: cwd, scanning: true}
+	m.resetLog()
 	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
@@ -96,7 +121,12 @@ func (m *model) scan() tea.Cmd {
 func (m *model) refresh() tea.Cmd {
 	projects, limit := m.projects, time.Duration(m.cfg.StaleHours)*time.Hour
 	return func() tea.Msg {
-		s := systemMsg{listeners: core.Listeners(), procs: core.Procs()}
+		s := systemMsg{listeners: core.Listeners(), all: sample()}
+		for _, x := range s.all {
+			if x.Alive {
+				s.procs = append(s.procs, x.Proc)
+			}
+		}
 		s.containers, s.dockerOK = core.Containers()
 		if projects != nil {
 			s.leftovers = core.Leftovers(projects, s.listeners, s.containers, limit)
@@ -280,7 +310,7 @@ func stop(p core.Project) tea.Cmd {
 			return fail(err)
 		}
 		if n == 0 {
-			return noteMsg{text: "lazydev started nothing here. Kill other servers from tab 5; compose: D"}
+			return noteMsg{text: "nothing was running (finished runs cleared). Other servers: tab 5; compose: D"}
 		}
 		return noteMsg{text: fmt.Sprintf("stopped %d process(es) in %s", n, p.Name)}
 	}
@@ -293,6 +323,7 @@ func (m *model) gated(p core.Project, what []string, then func() tea.Cmd) tea.Cm
 	}
 	m.review = append([]string{"Trust " + p.Name + "?", p.Path, "", "This will run:"}, what...)
 	m.confirm = "Trust " + p.Name + "? Only if you trust where this code came from."
+	m.reviewTop = 0
 	m.approve = func() tea.Cmd {
 		if err := core.Trust(p.Path); err != nil {
 			return func() tea.Msg { return fail(err) }
@@ -317,6 +348,7 @@ func (m *model) launch(p core.Project, c core.Command) tea.Cmd {
 			return nil
 		}
 		m.tab, m.row = tabLogs, 0
+		m.resetLog()
 		return start(p, c)
 	}
 	return foreground(p.Path, c.Run)
@@ -343,18 +375,6 @@ func (m *model) edit(p core.Project) tea.Cmd {
 	}
 	c.Dir = p.Path
 	return tea.ExecProcess(c, func(error) tea.Msg { return doneMsg{} })
-}
-
-// logFile is the most recently written log belonging to the project.
-func logFile(p core.Project) (path string) {
-	var newest time.Time
-	for _, c := range p.Commands {
-		f := core.LogPath(p.Path, c.Name)
-		if st, err := os.Stat(f); err == nil && st.ModTime().After(newest) {
-			path, newest = f, st.ModTime()
-		}
-	}
-	return
 }
 
 // ---- update ----
@@ -439,6 +459,14 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		return tea.Quit
 	}
 	if m.approve != nil {
+		switch k {
+		case "j", "down":
+			m.reviewTop++
+			return nil
+		case "k", "up":
+			m.reviewTop = max(0, m.reviewTop-1)
+			return nil
+		}
 		then := m.approve
 		m.approve, m.review, m.confirm = nil, nil, ""
 		if k == "y" {
@@ -510,6 +538,12 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	if m.right && m.tab == tabLogs {
+		if cmd, handled := m.logKey(p, k); handled {
+			return cmd
+		}
+	}
+
 	move := func(d int) tea.Cmd {
 		if m.right {
 			m.row = max(0, min(m.rowCount(p)-1, m.row+d))
@@ -520,10 +554,12 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		m.sel, m.row = v[max(0, min(len(v)-1, i+d))].Path, 0
+		m.resetLog()
 		return gitFor(m.sel)
 	}
 	setTab := func(t int) {
 		m.tab, m.row = (t+len(tabNames))%len(tabNames), 0
+		m.resetLog()
 	}
 
 	switch k {
@@ -669,7 +705,8 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		})
 	case "L":
-		if f := logFile(p); f != "" {
+		if lf, _, found := m.currentLog(p); found {
+			f := lf.Path
 			return foreground(p.Path, "echo 'ctrl-c to stop following'; tail -n 500 -f '"+strings.ReplaceAll(f, "'", `'\''`)+"'")
 		}
 		return note("no logs yet")

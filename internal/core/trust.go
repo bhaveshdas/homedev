@@ -108,9 +108,48 @@ func Explain(p Project, c Command) []string {
 		}
 	}
 	if c.Source == "make" || c.Source == "just" {
-		out = append(out, "  recipe is defined in this project's "+map[string]string{"make": "Makefile", "just": "justfile"}[c.Source])
+		files := []string{"Makefile"}
+		if c.Source == "just" {
+			files = []string{"justfile", "Justfile"}
+		}
+		for _, f := range files {
+			if body := read(p.Path, f); body != "" {
+				out = append(out, recipe(body, strings.TrimPrefix(c.Run, c.Source+" "), map[string]bool{})...)
+				// Variables and includes can change what a recipe does.
+				out = append(out, "  (variables and includes come from the "+f+")")
+				break
+			}
+		}
 	}
 	return out
+}
+
+// recipe returns a make or just target with the targets it depends on.
+func recipe(body, name string, seen map[string]bool) (out []string) {
+	if seen[name] {
+		return nil
+	}
+	seen[name] = true
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		head := regexp.MustCompile(`^@?` + regexp.QuoteMeta(name) + `(?:\s[^:=]*)?:([^=].*)?$`).FindStringSubmatch(l)
+		if head == nil {
+			continue
+		}
+		for _, dep := range strings.Fields(head[1]) {
+			out = append(out, recipe(body, dep, seen)...)
+		}
+		out = append(out, "  "+clean(l))
+		for _, r := range lines[i+1:] {
+			if r != "" && r[0] != ' ' && r[0] != '\t' {
+				break
+			}
+			if strings.TrimSpace(r) != "" {
+				out = append(out, "      "+clean(strings.TrimSpace(r)))
+			}
+		}
+	}
+	return
 }
 
 // riskyGitConfig reports repository settings that make `git status` run programs.

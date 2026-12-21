@@ -11,6 +11,7 @@ type Report struct {
 	Running       bool              `json:"running"`
 	Trusted       bool              `json:"trusted"`
 	Commands      map[string]string `json:"commands"`
+	Background    []Background      `json:"background"`
 	Listening     []PortUse         `json:"listening"`
 	Containers    []string          `json:"running_containers"`
 	ExpectedPorts []int             `json:"expected_ports"`
@@ -18,6 +19,12 @@ type Report struct {
 	Warnings      []string          `json:"warnings"`
 	Git           *GitReport        `json:"git,omitempty"`
 	Notes         string            `json:"notes,omitempty"`
+}
+
+type Background struct {
+	Command string `json:"command"`
+	State   string `json:"state"`
+	Log     string `json:"log"`
 }
 
 type PortUse struct {
@@ -66,6 +73,16 @@ func Describe(all, some []Project, full bool) []Report {
 			ExpectedPorts: orEmpty(ExpectedPorts(p)), Conflicts: orEmpty(Conflicts(all, p, ls, cs)), Warnings: orEmpty(p.Warnings)}
 		for _, c := range p.Commands {
 			r.Commands[c.Name] = c.Run
+		}
+		r.Background = []Background{}
+		for _, x := range AllProcs() {
+			if x.Dir == p.Path {
+				state := "running"
+				if !x.Alive() {
+					state = x.State()
+				}
+				r.Background = append(r.Background, Background{x.Command, state, x.Log})
+			}
 		}
 		i := slices.IndexFunc(all, func(x Project) bool { return x.Path == p.Path })
 		for _, u := range Ports(all, ls) {

@@ -239,11 +239,15 @@ func Start(dir string, c Command) (Proc, error) {
 		return Proc{}, ErrUntrusted
 	}
 	defer lock()()
-	ps := Procs()
-	for _, p := range ps {
+	var ps []Proc
+	for _, p := range loadProcs() {
 		if p.Dir == dir && p.Command == c.Name {
-			return p, fmt.Errorf("%s is already running (pid %d)", c.Name, p.PID)
+			if p.Alive() {
+				return p, fmt.Errorf("%s is already running (pid %d)", c.Name, p.PID)
+			}
+			continue // replaces the finished run
 		}
+		ps = append(ps, p)
 	}
 	path := LogPath(dir, c.Name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -255,7 +259,8 @@ func Start(dir string, c Command) (Proc, error) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "$ %s\n", c.Run)
-	cmd := exec.Command("/bin/sh", "-c", c.Run)
+	os.Remove(exitPath(path))
+	cmd := exec.Command("/bin/sh", "-c", `/bin/sh -c "$1"; s=$?; echo "$s" > "$2"; exit "$s"`, "lazydev", c.Run, exitPath(path))
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -271,9 +276,13 @@ func Stop(dir string) (int, error) {
 	defer lock()()
 	var keep []Proc
 	n := 0
-	for _, p := range Procs() {
+	for _, p := range loadProcs() {
 		if p.Dir != dir {
 			keep = append(keep, p)
+			continue
+		}
+		os.Remove(exitPath(p.Log))
+		if !p.Alive() {
 			continue
 		}
 		n++
@@ -295,7 +304,7 @@ func Tail(path string, n int) []string {
 		return nil
 	}
 	defer f.Close()
-	const max = 64 << 10
+	const max = 1 << 20
 	st, err := f.Stat()
 	if err != nil {
 		return nil

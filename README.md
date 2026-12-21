@@ -58,3 +58,10 @@ It asks again when a file that defines commands changes (for `package.json`, onl
 its scripts). Scripts and agents cannot answer the prompt; run `dev trust`
 yourself. Trust covers the command definitions, not the code they execute, and
 is not a sandbox.
+
+## Failures and logs
+
+A background run that exits stays listed with its exit code until you press `S`
+(or `dev down`). `dev ps` lists runs. `dev up` reports a crash that happens in the
+first 1.5 seconds. On the Logs tab press `l`, then `j`/`k` to scroll, `/` to
+search, `,`/`.` to switch logs, `y`/`Y` to copy.

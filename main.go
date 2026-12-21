@@ -38,6 +38,7 @@ IN A PROJECT  (or add a project name: dev test tracker)
 ALL PROJECTS
   dev ls                      every project
   dev ports                   which project holds each port
+  dev ps                      background runs, including failed ones
   dev stale                   running but unused
   dev ws                      list workspaces
   dev ws toggle <name> [proj] add or remove a project
@@ -240,6 +241,15 @@ func run(args []string) error {
 	case "agents":
 		fmt.Print(agentsText)
 		return nil
+	case "ps":
+		for _, x := range core.AllProcs() {
+			state := "running"
+			if !x.Alive() {
+				state = x.State()
+			}
+			fmt.Printf("%-20s %-10s pid %-7d %s\n", state, x.Command, x.PID, x.Dir)
+		}
+		return nil
 	case "stale":
 		all := core.Discover(cfg)
 		cs, _ := core.Containers()
@@ -337,6 +347,13 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		time.Sleep(1500 * time.Millisecond)
+		if !x.Alive() && x.Failed() {
+			for _, l := range core.Tail(x.Log, 15) {
+				fmt.Fprintln(os.Stderr, "  "+core.Sanitize(l))
+			}
+			return fmt.Errorf("%s %s right after starting", p.Name, x.State())
+		}
 		fmt.Printf("started %s (pid %d): %s\nlogs: dev logs -f\n", p.Name, x.PID, c.Run)
 	case "down", "stop":
 		n, err := core.Stop(p.Path)
@@ -345,10 +362,11 @@ func run(args []string) error {
 		}
 		fmt.Printf("stopped %d process(es) in %s\n", n, p.Name)
 	case "logs":
-		f := core.LogPath(p.Path, "start")
-		if _, err := os.Stat(f); err != nil {
+		logs := core.Logs(p)
+		if len(logs) == 0 {
 			return fmt.Errorf("no logs for %s yet: run `dev up`", p.Name)
 		}
+		f := logs[0].Path
 		if follow {
 			return passthrough(p.Path, "tail -n 200 -f '"+strings.ReplaceAll(f, "'", `'\''`)+"'")
 		}
