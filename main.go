@@ -111,7 +111,7 @@ func passthrough(dir, line string) error {
 	return c.Run()
 }
 
-//go:embed agents.txt
+//go:embed agent-instructions.md
 var agentsText string
 
 func printJSON(v any) error {
@@ -267,6 +267,9 @@ func run(args []string) error {
 	gitOnly := verb == "trust" && slices.Contains(args, "--git")
 	asJSON := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
+	if len(args) == 0 { // `dev --json` on its own
+		verb, args = "ls", []string{"ls"}
+	}
 	args = slices.DeleteFunc(args[1:], func(a string) bool { return (follow && a == "-f") || (gitOnly && a == "--git") })
 	if verb == "ws" {
 		return workspaces(cfg, args)
