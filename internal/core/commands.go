@@ -16,8 +16,9 @@ import (
 // across every project; other names are the project's own scripts.
 type Command struct {
 	Name   string
-	Run    string // shell line, executed in the project root
-	Source string // where it came from
+	Run    string   // shell line, executed in the project root
+	Source string   // where it came from
+	Parts  []string // for a multi-service start, the commands to run separately
 }
 
 var Verbs = []string{"install", "start", "test", "build", "lint", "format"}
@@ -202,7 +203,7 @@ func pick(dir string) ([]Command, []string) {
 	add := func(name, run, src string) {
 		if !have[name] {
 			have[name] = true
-			out = append(out, Command{name, run, src})
+			out = append(out, Command{Name: name, Run: run, Source: src})
 		}
 	}
 	for _, v := range Verbs {
@@ -239,7 +240,7 @@ func resolve(dir string) ([]Command, []string) {
 	cmds, stack := pick(dir)
 	if svcs := nestedServices(dir); !hasMarker(dir) && len(svcs) > 0 {
 		for _, v := range Verbs {
-			var parts []string
+			var parts, names []string
 			for _, s := range svcs {
 				sub, st := pick(filepath.Join(dir, s))
 				for _, t := range st {
@@ -250,19 +251,19 @@ func resolve(dir string) ([]Command, []string) {
 				for _, c := range sub {
 					if c.Name == v {
 						parts = append(parts, "(cd "+shellQuote(s)+" && "+c.Run+")")
-						cmds = append(cmds, Command{filepath.Base(s) + ":" + v, parts[len(parts)-1], c.Source})
+						names = append(names, filepath.Base(s)+":"+v)
+						cmds = append(cmds, Command{Name: names[len(names)-1], Run: parts[len(parts)-1], Source: c.Source})
 					}
 				}
 			}
 			if len(parts) == 0 {
 				continue
 			}
-			sep := " && "
-			run := strings.Join(parts, sep)
+			all := Command{Name: v, Run: strings.Join(parts, " && "), Source: "services"}
 			if v == "start" { // services run side by side
-				run = strings.Join(parts, " & ") + " & wait"
+				all.Run, all.Parts = together(parts), names
 			}
-			cmds = append(cmds, Command{v, run, "services"})
+			cmds = append(cmds, all)
 		}
 	}
 	var override struct {
@@ -275,7 +276,7 @@ func resolve(dir string) ([]Command, []string) {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		c := Command{n, override.Commands[n], ".homedev.yml"}
+		c := Command{Name: n, Run: override.Commands[n], Source: ".homedev.yml"}
 		if i := slices.IndexFunc(cmds, func(x Command) bool { return x.Name == n }); i >= 0 {
 			cmds[i] = c
 		} else {

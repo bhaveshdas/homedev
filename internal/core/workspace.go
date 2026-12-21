@@ -95,7 +95,7 @@ func StartAll(dirs []string) (report []string) {
 		c, ok := p.Command("start")
 		if !ok {
 			report = append(report, p.Name+": no start command")
-		} else if _, err := Start(d, c); errors.Is(err, ErrUntrusted) {
+		} else if _, err := StartCommand(p, c); errors.Is(err, ErrUntrusted) {
 			report = append(report, p.Name+": not trusted, run `dev trust` there first")
 		} else if err != nil {
 			report = append(report, p.Name+": "+err.Error())

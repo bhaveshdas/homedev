@@ -145,7 +145,7 @@ func (m *model) workspaceView() ([]string, int) {
 		out = append(out, row(i == m.pick, n))
 		for _, d := range m.spaces[n] {
 			dot := dim.Render("○")
-			if slices.ContainsFunc(m.sys.procs, func(x core.Proc) bool { return x.Dir == d }) {
+			if slices.ContainsFunc(m.sys.procs, func(x core.Proc) bool { return core.Belongs(x.Dir, d) }) {
 				dot = green.Render("●")
 			}
 			out = append(out, "  "+dot+" "+filepath.Base(d))

@@ -2,6 +2,7 @@ package core
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,15 @@ func Logs(p Project) (out []LogFile) {
 		path := LogPath(p.Path, c.Name)
 		if st, err := os.Stat(path); err == nil {
 			out = append(out, LogFile{c.Name, path, st.ModTime()})
+		}
+	}
+	// Runs started from a subfolder.
+	for _, x := range AllProcs() {
+		if x.Dir != p.Path && Belongs(x.Dir, p.Path) {
+			if st, err := os.Stat(x.Log); err == nil {
+				rel, _ := filepath.Rel(p.Path, x.Dir)
+				out = append(out, LogFile{rel + "/" + x.Command, x.Log, st.ModTime()})
+			}
 		}
 	}
 	slices.SortStableFunc(out, func(a, b LogFile) int { return b.Changed.Compare(a.Changed) })

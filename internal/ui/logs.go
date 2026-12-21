@@ -164,7 +164,7 @@ func (m *model) logTab(p core.Project, height int) (out []string) {
 	}
 	state := dim.Render("not running")
 	for _, x := range m.sys.all {
-		if x.Dir == p.Path && x.Command == f.Command {
+		if x.Log == f.Path {
 			state = red.Render(x.State())
 			if x.Alive {
 				state = green.Render("running")

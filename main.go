@@ -300,7 +300,7 @@ func run(args []string) error {
 		procs := core.Procs()
 		for _, p := range core.Discover(cfg) {
 			mark := " "
-			if slices.ContainsFunc(procs, func(x core.Proc) bool { return x.Dir == p.Path }) {
+			if slices.ContainsFunc(procs, func(x core.Proc) bool { return core.Belongs(x.Dir, p.Path) }) {
 				mark = "●"
 			}
 			fmt.Printf("%s %-32s %-24s %s\n", mark, p.Name, strings.Join(p.Stack, ","), p.Path)
@@ -371,18 +371,26 @@ func run(args []string) error {
 		if err := ensureTrusted(p, core.Explain(p, c)); err != nil {
 			return err
 		}
-		x, err := core.Start(p.Path, c)
+		started, err := core.StartCommand(p, c)
 		if err != nil {
 			return err
 		}
 		time.Sleep(1500 * time.Millisecond)
-		if !x.Alive() && x.Failed() {
-			for _, l := range core.Tail(x.Log, 15) {
-				fmt.Fprintln(os.Stderr, "  "+core.Sanitize(l))
+		var failed []string
+		for _, x := range started {
+			if !x.Alive() && x.Failed() {
+				for _, l := range core.Tail(x.Log, 15) {
+					fmt.Fprintln(os.Stderr, "  "+core.Sanitize(l))
+				}
+				failed = append(failed, x.Command+" "+x.State())
+				continue
 			}
-			return fmt.Errorf("%s %s right after starting", p.Name, x.State())
+			fmt.Printf("started %s %s (pid %d): %s\n", p.Name, x.Command, x.PID, x.Run)
 		}
-		fmt.Printf("started %s (pid %d): %s\nlogs: dev logs -f\n", p.Name, x.PID, c.Run)
+		if len(failed) > 0 {
+			return fmt.Errorf("%s: %s right after starting", p.Name, strings.Join(failed, "; "))
+		}
+		fmt.Println("logs: dev logs -f")
 	case "down", "stop":
 		n, err := core.Stop(p.Path)
 		if err != nil {
@@ -394,12 +402,33 @@ func run(args []string) error {
 		if len(logs) == 0 {
 			return fmt.Errorf("no logs for %s yet: run `dev up`", p.Name)
 		}
-		f := logs[0].Path
-		if follow {
-			return passthrough(p.Path, "tail -n 200 -f '"+strings.ReplaceAll(f, "'", `'\''`)+"'")
+		// A multi-service project shows every service; otherwise the newest log.
+		show := logs[:1]
+		if c, ok := p.Command("start"); ok {
+			var parts []core.LogFile
+			for _, l := range logs {
+				if slices.Contains(c.Parts, l.Command) {
+					parts = append(parts, l)
+				}
+			}
+			if len(parts) > 0 {
+				show = parts
+			}
 		}
-		for _, l := range core.Tail(f, 200) {
-			fmt.Println(l)
+		if follow {
+			line := "tail -n 200 -f"
+			for _, l := range show {
+				line += " '" + strings.ReplaceAll(l.Path, "'", `'\''`) + "'"
+			}
+			return passthrough(p.Path, line)
+		}
+		for _, f := range show {
+			if len(show) > 1 {
+				fmt.Printf("==> %s <==\n", f.Command)
+			}
+			for _, l := range core.Tail(f.Path, 200) {
+				fmt.Println(l)
+			}
 		}
 	case "cmds":
 		for _, c := range p.Commands {

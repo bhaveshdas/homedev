@@ -54,7 +54,7 @@ func TestNestedServices(t *testing.T) {
 		"app/backend/package.json":  `{"scripts":{"start":"node ."}}`,
 		"app/frontend/package.json": `{"scripts":{"dev":"vite"}}`,
 	})
-	want(t, Load(d), "start", "(cd 'app/frontend' && npm run dev) & (cd 'app/backend' && npm run start) & wait")
+	want(t, Load(d), "start", "(cd 'app/frontend' && npm run dev) & p0=$!; (cd 'app/backend' && npm run start) & p1=$!; s=0; wait $p0 || s=$?; wait $p1 || s=$?; exit $s")
 }
 
 func TestDiscover(t *testing.T) {

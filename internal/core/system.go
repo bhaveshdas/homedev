@@ -295,7 +295,7 @@ func Stop(dir string) (int, error) {
 	var keep []Proc
 	n := 0
 	for _, p := range loadProcs() {
-		if p.Dir != dir {
+		if !Belongs(p.Dir, dir) {
 			keep = append(keep, p)
 			continue
 		}

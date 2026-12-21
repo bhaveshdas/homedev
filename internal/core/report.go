@@ -76,7 +76,7 @@ func Describe(all, some []Project, full bool) []Report {
 		}
 		r.Background = []Background{}
 		for _, x := range AllProcs() {
-			if x.Dir == p.Path {
+			if Belongs(x.Dir, p.Path) {
 				state := "running"
 				if !x.Alive() {
 					state = x.State()
@@ -96,7 +96,7 @@ func Describe(all, some []Project, full bool) []Report {
 			}
 		}
 		r.Running = len(r.Listening) > 0 || len(r.Containers) > 0 ||
-			slices.ContainsFunc(procs, func(x Proc) bool { return x.Dir == p.Path })
+			slices.ContainsFunc(procs, func(x Proc) bool { return Belongs(x.Dir, p.Path) })
 		if full {
 			if g := GitStatus(p.Path); g.Repo {
 				r.Git = &GitReport{g.Branch, len(g.Changes), g.Ahead, g.Behind}

@@ -172,7 +172,7 @@ func Load(dir string) Project {
 	if m := supabaseID.FindStringSubmatch(read(dir, "supabase/config.toml")); m != nil {
 		p.SupabaseID = m[1]
 		p.Stack = append(p.Stack, "supabase")
-		for _, c := range []Command{{"db:start", "supabase start", "supabase"}, {"db:stop", "supabase stop", "supabase"}} {
+		for _, c := range []Command{{Name: "db:start", Run: "supabase start", Source: "supabase"}, {Name: "db:stop", Run: "supabase stop", Source: "supabase"}} {
 			if _, ok := p.Command(c.Name); !ok {
 				p.Commands = append(p.Commands, c)
 			}

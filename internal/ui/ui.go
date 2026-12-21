@@ -176,7 +176,7 @@ func fuzzy(s, q string) bool {
 }
 
 func (m *model) running(p core.Project) bool {
-	return slices.ContainsFunc(m.sys.procs, func(x core.Proc) bool { return x.Dir == p.Path }) ||
+	return slices.ContainsFunc(m.sys.procs, func(x core.Proc) bool { return core.Belongs(x.Dir, p.Path) }) ||
 		len(m.listeners(p)) > 0 ||
 		slices.ContainsFunc(m.containers(p), func(c core.Container) bool { return c.State == "running" })
 }
@@ -295,11 +295,14 @@ func quiet(label, dir string, argv ...string) tea.Cmd {
 
 func start(p core.Project, c core.Command) tea.Cmd {
 	return func() tea.Msg {
-		x, err := core.Start(p.Path, c)
+		xs, err := core.StartCommand(p, c)
 		if err != nil {
 			return fail(err)
 		}
-		return noteMsg{text: fmt.Sprintf("started %s · %s (pid %d), logs in tab 6", p.Name, c.Run, x.PID)}
+		if len(xs) > 1 {
+			return noteMsg{text: fmt.Sprintf("started %d services in %s, logs in tab 6 (, . switch)", len(xs), p.Name)}
+		}
+		return noteMsg{text: fmt.Sprintf("started %s · %s (pid %d), logs in tab 6", p.Name, c.Run, xs[0].PID)}
 	}
 }
 
@@ -333,7 +336,21 @@ func (m *model) gated(p core.Project, what []string, then func() tea.Cmd) tea.Cm
 	return nil
 }
 
+// reload rereads a project, so an edited script or new file takes effect without
+// a rescan.
+func (m *model) reload(p core.Project) core.Project {
+	i := slices.IndexFunc(m.projects, func(x core.Project) bool { return x.Path == p.Path })
+	if i < 0 {
+		return p
+	}
+	fresh := core.Load(p.Path)
+	fresh.Name = p.Name
+	m.projects[i] = fresh
+	return fresh
+}
+
 func (m *model) run(p core.Project, name string) tea.Cmd {
+	p = m.reload(p)
 	c, ok := p.Command(name)
 	if !ok {
 		return note("no %q command in %s: add it under commands: in .homedev.yml", name, p.Name)
@@ -406,6 +423,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ticking = false
 		}
 		if p, _, ok := m.current(); ok {
+			p = m.reload(p)
 			return m, tea.Batch(m.refresh(), gitFor(p.Path))
 		}
 		return m, m.refresh()
@@ -616,6 +634,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "S":
 		m.ask("Stop everything homedev started in "+p.Name+"?", stop(p))
 	case "r":
+		p = m.reload(p)
 		if c, found := p.Command("start"); found {
 			return m.gated(p, core.Explain(p, c), func() tea.Cmd {
 				m.ask("Restart "+p.Name+"?", tea.Sequence(stop(p), start(p, c)))

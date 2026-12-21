@@ -149,7 +149,7 @@ func (m *model) View() string {
 		dot := dim.Render("○")
 		if m.running(x) {
 			dot = green.Render("●")
-		} else if slices.ContainsFunc(m.sys.all, func(b bg) bool { return b.Dir == x.Path && b.Failed }) {
+		} else if slices.ContainsFunc(m.sys.all, func(b bg) bool { return core.Belongs(b.Dir, x.Path) && b.Failed }) {
 			dot = red.Render("✗")
 		}
 		var mark string
@@ -283,12 +283,12 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 			}
 		}
 		for _, x := range m.sys.procs {
-			if x.Dir == p.Path {
+			if core.Belongs(x.Dir, p.Path) {
 				add(field("running", green.Render(x.Command)+fmt.Sprintf("  pid %d", x.PID)))
 			}
 		}
 		for _, x := range m.sys.all {
-			if x.Dir == p.Path && !x.Alive {
+			if core.Belongs(x.Dir, p.Path) && !x.Alive {
 				st := dim.Render(x.State())
 				if x.Failed {
 					st = red.Render(x.State())
