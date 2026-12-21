@@ -1,0 +1,361 @@
+// lazydev: one dashboard and one command for every local project.
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"lazydev/internal/core"
+	"lazydev/internal/ui"
+)
+
+const usage = `dev: one command for every project
+
+DASHBOARD    dev
+
+IN A PROJECT  (or add a project name: dev test tracker)
+  dev up | down               start in the background | stop
+  dev logs [-f]               output of dev up
+  dev start                   start in the foreground
+  dev install | test | build | lint | format
+  dev <script>                any script, make target or recipe
+  dev test -- <args>          pass arguments through
+  dev cmds | info             what can run here | summary
+  dev session                 open or resume a tmux session
+  dev note -- "text"          add a note (dev note: read them)
+
+ALL PROJECTS
+  dev ls                      every project
+  dev ports                   which project holds each port
+  dev stale                   running but unused
+  dev ws                      list workspaces
+  dev ws toggle <name> [proj] add or remove a project
+  dev up|down|session @<name> act on a whole workspace
+
+DOCKER AND AGENTS
+  dev df | prune              disk usage | clean up (asks first)
+  dev ls|info|cmds|ports|stale --json
+  dev agents                  instructions for AGENTS.md / CLAUDE.md
+
+Override commands in .lazydev.yml:  commands: {start: "..."}  ports: [3000]
+`
+
+// here is the nearest enclosing project of dir.
+func here(dir string) (core.Project, error) {
+	home, _ := os.UserHomeDir()
+	for d := dir; d != home && d != filepath.Dir(d); d = filepath.Dir(d) {
+		p := core.Load(d)
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil || len(p.Commands) > 0 {
+			return p, nil
+		}
+	}
+	return core.Project{}, errors.New("not inside a project: name one (see `dev ls`)")
+}
+
+func find(cfg core.Config, name string) (core.Project, error) {
+	if name == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return core.Project{}, err
+		}
+		return here(cwd)
+	}
+	var hits []core.Project
+	for _, p := range core.Discover(cfg) {
+		if strings.EqualFold(p.Name, name) {
+			return p, nil
+		}
+		if strings.Contains(strings.ToLower(p.Name), strings.ToLower(name)) {
+			hits = append(hits, p)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0], nil
+	}
+	if len(hits) == 0 {
+		return core.Project{}, fmt.Errorf("no project matches %q", name)
+	}
+	var names []string
+	for _, p := range hits {
+		names = append(names, p.Name)
+	}
+	return core.Project{}, fmt.Errorf("%q matches several: %s", name, strings.Join(names, ", "))
+}
+
+func command(p core.Project, name string) (core.Command, error) {
+	if c, ok := p.Command(name); ok {
+		return c, nil
+	}
+	return core.Command{}, fmt.Errorf("%s has no %q command (see `dev cmds`, or add it to .lazydev.yml)", p.Name, name)
+}
+
+func passthrough(dir, line string) error {
+	c := exec.Command("/bin/sh", "-c", line)
+	c.Dir, c.Stdin, c.Stdout, c.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
+	signal.Ignore(os.Interrupt) // let the child decide how to handle ctrl-c
+	defer signal.Reset(os.Interrupt)
+	return c.Run()
+}
+
+//go:embed agents.txt
+var agentsText string
+
+func printJSON(v any) error {
+	e := json.NewEncoder(os.Stdout)
+	e.SetIndent("", "  ")
+	e.SetEscapeHTML(false)
+	return e.Encode(v)
+}
+
+func attach(name string, dirs []string) error {
+	c, err := core.Session(name, dirs)
+	if err != nil {
+		return err
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+func workspaces(cfg core.Config, args []string) error {
+	if len(args) >= 2 && args[0] == "toggle" {
+		name := ""
+		if len(args) > 2 {
+			name = args[2]
+		}
+		p, err := find(cfg, name)
+		if err != nil {
+			return err
+		}
+		added, err := core.Toggle(args[1], p.Path)
+		if err == nil {
+			fmt.Printf("%s: %s %s\n", args[1], map[bool]string{true: "added", false: "removed"}[added], p.Name)
+		}
+		return err
+	}
+	if len(args) > 0 {
+		return errors.New("usage: dev ws [toggle <name> [project]]")
+	}
+	w, err := core.LoadWorkspaces()
+	for name, dirs := range w {
+		fmt.Printf("@%s\n  %s\n", name, strings.Join(dirs, "\n  "))
+	}
+	return err
+}
+
+// workspace applies a verb to every project of a workspace.
+func workspace(verb, name string) error {
+	w, err := core.LoadWorkspaces()
+	if err != nil {
+		return err
+	}
+	dirs, ok := w[name]
+	if !ok {
+		return fmt.Errorf("no workspace %q (see `dev ws`)", name)
+	}
+	switch verb {
+	case "up":
+		for _, l := range core.StartAll(dirs) {
+			fmt.Println(l)
+		}
+	case "down", "stop":
+		n, err := core.StopAll(dirs)
+		fmt.Printf("stopped %d process(es)\n", n)
+		return err
+	case "session":
+		return attach(name, dirs)
+	default:
+		return fmt.Errorf("workspaces support up, down and session, not %q", verb)
+	}
+	return nil
+}
+
+func run(args []string) error {
+	cfg, err := core.LoadConfig()
+	if err != nil {
+		return err
+	}
+	var extra []string
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, extra = args[:i], args[i+1:]
+	}
+	if len(args) == 0 {
+		cwd, _ := os.Getwd()
+		return ui.Run(cfg, cwd)
+	}
+	verb := args[0]
+	follow := slices.Contains(args, "-f")
+	asJSON := slices.Contains(args, "--json")
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
+	args = slices.DeleteFunc(args[1:], func(a string) bool { return a == "-f" })
+	if verb == "ws" {
+		return workspaces(cfg, args)
+	}
+	name := ""
+	if len(args) > 1 {
+		return fmt.Errorf("unexpected %q (put command arguments after --)", args[1])
+	} else if len(args) == 1 {
+		name = args[0]
+	}
+
+	switch verb {
+	case "help", "-h", "--help":
+		fmt.Print(usage, "\nDASHBOARD KEYS  (press ? inside)\n\n", ui.Keys(), "\n")
+		return nil
+	case "df":
+		return passthrough("", "docker system df")
+	case "prune":
+		return passthrough("", "docker system prune")
+	case "agents":
+		fmt.Print(agentsText)
+		return nil
+	case "stale":
+		all := core.Discover(cfg)
+		cs, _ := core.Containers()
+		found := core.Leftovers(all, core.Listeners(), cs, time.Duration(cfg.StaleHours)*time.Hour)
+		if asJSON {
+			return printJSON(append([]core.Leftover{}, found...))
+		}
+		for _, x := range found {
+			fmt.Printf("%-28s %-10s pid %-7d ports %v containers %d  %s\n", x.Project, x.Kind, x.PID, x.Ports, len(x.IDs), x.Reason)
+		}
+		if len(found) == 0 {
+			fmt.Println("nothing left over")
+		}
+		return nil
+	case "ls":
+		if asJSON {
+			all := core.Discover(cfg)
+			return printJSON(core.Describe(all, all, false))
+		}
+		procs := core.Procs()
+		for _, p := range core.Discover(cfg) {
+			mark := " "
+			if slices.ContainsFunc(procs, func(x core.Proc) bool { return x.Dir == p.Path }) {
+				mark = "●"
+			}
+			fmt.Printf("%s %-32s %-24s %s\n", mark, p.Name, strings.Join(p.Stack, ","), p.Path)
+		}
+		return nil
+	case "ports":
+		ps := core.Discover(cfg)
+		if asJSON {
+			return printJSON(core.Ports(ps, core.Listeners()))
+		}
+		for _, l := range core.Listeners() {
+			where := l.Dir
+			if i := core.Owner(ps, l.Dir); i >= 0 {
+				where = ps[i].Name
+			}
+			fmt.Printf(":%-6d %-18s pid %-7d %s\n", l.Port, l.Proc, l.PID, where)
+		}
+		return nil
+	}
+
+	if ws, ok := strings.CutPrefix(name, "@"); ok {
+		return workspace(verb, ws)
+	}
+	p, err := find(cfg, name)
+	if err != nil {
+		return err
+	}
+	if asJSON && (verb == "info" || verb == "cmds") {
+		all := core.Discover(cfg)
+		if !slices.ContainsFunc(all, func(x core.Project) bool { return x.Path == p.Path }) {
+			all = append(all, p)
+		}
+		return printJSON(core.Describe(all, []core.Project{p}, true)[0])
+	}
+	if verb == "up" || verb == "start" {
+		for _, w := range core.StartWarnings(p) {
+			fmt.Fprintln(os.Stderr, "warning:", w)
+		}
+	}
+	switch verb {
+	case "note", "notes":
+		if len(extra) > 0 {
+			return core.AddNote(p.Path, core.Sanitize(strings.Join(extra, " ")))
+		}
+		for _, l := range strings.Split(core.ReadNote(p.Path), "\n") {
+			fmt.Println(core.Sanitize(l))
+		}
+	case "session":
+		return attach(p.Name, []string{p.Path})
+	case "up":
+		c, err := command(p, "start")
+		if err != nil {
+			return err
+		}
+		x, err := core.Start(p.Path, c)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("started %s (pid %d): %s\nlogs: dev logs -f\n", p.Name, x.PID, c.Run)
+	case "down", "stop":
+		n, err := core.Stop(p.Path)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("stopped %d process(es) in %s\n", n, p.Name)
+	case "logs":
+		f := core.LogPath(p.Path, "start")
+		if _, err := os.Stat(f); err != nil {
+			return fmt.Errorf("no logs for %s yet: run `dev up`", p.Name)
+		}
+		if follow {
+			return passthrough(p.Path, "tail -n 200 -f '"+strings.ReplaceAll(f, "'", `'\''`)+"'")
+		}
+		for _, l := range core.Tail(f, 200) {
+			fmt.Println(l)
+		}
+	case "cmds":
+		for _, c := range p.Commands {
+			fmt.Printf("%-20s %-50s (%s)\n", c.Name, c.Run, c.Source)
+		}
+	case "info":
+		g := core.GitStatus(p.Path)
+		fmt.Printf("%s\n%s\n\npath   %s\nstack  %s\n", p.Name, p.Desc, p.Path, strings.Join(p.Stack, ", "))
+		if g.Repo {
+			fmt.Printf("git    %s, %d changed, %d ahead, %d behind\n", g.Branch, len(g.Changes), g.Ahead, g.Behind)
+		}
+		for _, w := range p.Warnings {
+			fmt.Println("warn  ", w)
+		}
+	default:
+		c, err := command(p, verb)
+		if err != nil {
+			return err
+		}
+		line := c.Run
+		if len(extra) > 0 {
+			if c.Source == "npm" {
+				line += " --" // npm needs its own separator
+			}
+			for _, a := range extra {
+				line += " '" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+			}
+		}
+		fmt.Fprintf(os.Stderr, "▶ %s: %s\n", p.Name, line)
+		return passthrough(p.Path, line)
+	}
+	return nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(max(1, exit.ExitCode()))
+		}
+		fmt.Fprintln(os.Stderr, "dev:", err)
+		os.Exit(1)
+	}
+}
