@@ -9,7 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazydev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/core"
 )
 
 func press(m *model, keys ...string) {

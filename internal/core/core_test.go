@@ -34,7 +34,7 @@ func TestCommandResolution(t *testing.T) {
 		"package.json":   `{"scripts":{"dev":"vite","test":"vitest","bad;rm -rf x":"no"}}`,
 		"pnpm-lock.yaml": "",
 		"Makefile":       "VAR := 1\n.PHONY: build\nbuild: deps\n\techo\n",
-		".lazydev.yml":   "commands:\n  lint: custom-lint\n",
+		".homedev.yml":   "commands:\n  lint: custom-lint\n",
 	})
 	p := Load(d)
 	want(t, p, "start", "pnpm run dev")

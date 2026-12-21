@@ -1,4 +1,4 @@
-// lazydev: one dashboard and one command for every local project.
+// homedev: one dashboard and one command for every local project.
 package main
 
 import (
@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"lazydev/internal/core"
-	"lazydev/internal/ui"
+	"github.com/bhaveshdas/homedev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/ui"
 )
 
 const usage = `dev: one command for every project
@@ -48,8 +48,9 @@ DOCKER AND AGENTS
   dev df | prune              disk usage | clean up (asks first)
   dev ls|info|cmds|ports|stale --json
   dev agents                  instructions for AGENTS.md / CLAUDE.md
+  dev doctor | version        check required tools | show version
 
-Override commands in .lazydev.yml:  commands: {start: "..."}  ports: [3000]
+Override commands in .homedev.yml:  commands: {start: "..."}  ports: [3000]
 `
 
 // here is the nearest enclosing project of dir.
@@ -98,7 +99,7 @@ func command(p core.Project, name string) (core.Command, error) {
 	if c, ok := p.Command(name); ok {
 		return c, nil
 	}
-	return core.Command{}, fmt.Errorf("%s has no %q command (see `dev cmds`, or add it to .lazydev.yml)", p.Name, name)
+	return core.Command{}, fmt.Errorf("%s has no %q command (see `dev cmds`, or add it to .homedev.yml)", p.Name, name)
 }
 
 func passthrough(dir, line string) error {
@@ -202,6 +203,9 @@ func workspace(verb, name string) error {
 	return nil
 }
 
+// version is set at build time.
+var version = "dev"
+
 func run(args []string) error {
 	cfg, err := core.LoadConfig()
 	if err != nil {
@@ -231,6 +235,30 @@ func run(args []string) error {
 	}
 
 	switch verb {
+	case "version", "--version":
+		fmt.Println("homedev", version)
+		return nil
+	case "doctor":
+		missing := false
+		for _, t := range core.Doctor() {
+			if t.Name == "lazygit" && cfg.GitUI != "" {
+				_, err := os.Stat(cfg.GitUI)
+				t.Found = err == nil
+			}
+			mark, kind := "ok     ", "optional"
+			if t.Required {
+				kind = "required"
+			}
+			if !t.Found {
+				mark = "missing"
+				missing = missing || t.Required
+			}
+			fmt.Printf("%s  %-9s %-9s %s\n", mark, t.Name, kind, t.Use)
+		}
+		if missing {
+			return errors.New("a required tool is missing")
+		}
+		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage, "\nDASHBOARD KEYS  (press ? inside)\n\n", ui.Keys(), "\n")
 		return nil

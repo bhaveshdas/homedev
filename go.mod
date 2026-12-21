@@ -1,4 +1,4 @@
-module lazydev
+module github.com/bhaveshdas/homedev
 
 go 1.26.4
 

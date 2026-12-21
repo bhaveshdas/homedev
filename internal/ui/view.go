@@ -3,13 +3,14 @@ package ui
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"lazydev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/core"
 )
 
 var (
@@ -92,7 +93,7 @@ func box(lines []string, at, w, h int, active bool) string {
 
 func (m *model) View() string {
 	if m.w < 60 || m.h < 12 {
-		return "lazydev needs at least a 60×12 terminal (q to quit)"
+		return "homedev needs at least a 60×12 terminal (q to quit)"
 	}
 	if m.help {
 		keys := Keys()
@@ -101,7 +102,7 @@ func (m *model) View() string {
 		}
 		lines := strings.Split(keys, "\n")
 		top := max(0, min(m.scroll, len(lines)-(m.h-4)))
-		return title.Render(" lazydev keys") + "\n" + box(lines[top:], 0, m.w, m.h-2, true) + "\n" +
+		return title.Render(" homedev keys") + "\n" + box(lines[top:], 0, m.w, m.h-2, true) + "\n" +
 			dim.Render(" j/k scroll · any other key closes · terminal commands: dev help")
 	}
 	lw := min(42, max(26, m.w/3))
@@ -114,7 +115,7 @@ func (m *model) View() string {
 			running++
 		}
 	}
-	head := title.Render(" lazydev ") + dim.Render(fmt.Sprintf(" %d projects · %d running · %d ports", len(m.projects), running, len(m.sys.listeners)))
+	head := title.Render(" homedev ") + dim.Render(fmt.Sprintf(" %d projects · %d running · %d ports", len(m.projects), running, len(m.sys.listeners)))
 	failed := 0
 	for _, x := range m.sys.all {
 		if x.Failed {
@@ -129,6 +130,9 @@ func (m *model) View() string {
 	}
 	if m.scanning {
 		head += yellow.Render("  scanning…")
+	}
+	if _, err := exec.LookPath("lsof"); err != nil {
+		head += red.Render("  lsof missing: ports hidden (dev doctor)")
 	}
 	if m.loaded && !m.sys.dockerOK {
 		head += yellow.Render("  docker unavailable")
@@ -324,7 +328,7 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 			}
 		}
 		if len(p.Commands) == 0 {
-			add(dim.Render("none detected: add commands: to .lazydev.yml"))
+			add(dim.Render("none detected: add commands: to .homedev.yml"))
 		}
 	case tabCommands:
 		for j, c := range p.Commands {

@@ -18,7 +18,7 @@ import (
 
 var ErrUntrusted = errors.New("project is not trusted")
 
-var definitionFiles = append([]string{".lazydev.yml", "package.json", "Makefile", "justfile", "Justfile",
+var definitionFiles = append([]string{".homedev.yml", "package.json", "Makefile", "justfile", "Justfile",
 	"pyproject.toml", "Gemfile", "Rakefile", "gradlew", "build.gradle", "build.gradle.kts", "pom.xml",
 	"Cargo.toml", "build.rs", "manage.py", "supabase/config.toml", ".npmrc", ".yarnrc.yml", ".pnpmfile.cjs"}, composeNames...)
 
@@ -51,7 +51,7 @@ func fingerprint(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func trustFile() string { return expand("~/.local/share/lazydev/trust.json") }
+func trustFile() string { return expand("~/.local/share/homedev/trust.json") }
 
 func loadTrust() map[string]string {
 	m := map[string]string{}

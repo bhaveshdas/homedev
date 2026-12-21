@@ -6,7 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazydev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/core"
 )
 
 type usageMsg []string

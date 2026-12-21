@@ -167,7 +167,7 @@ func GitStatus(dir string) Git {
 
 // ---- managed background processes ----
 
-// Proc is a command lazydev started in the background. It outlives the UI.
+// Proc is a command homedev started in the background. It outlives the UI.
 type Proc struct {
 	Dir, Command, Run, Log string
 	PID                    int
@@ -181,9 +181,27 @@ func startTime(pid int) string {
 	return strings.TrimSpace(out)
 }
 
+// groupAlive ignores zombies: they have exited but not been reaped, which lasts
+// in containers whose init does not collect orphans.
+func groupAlive(pgid int) bool {
+	if syscall.Kill(-pgid, 0) != nil {
+		return false
+	}
+	out, err := output("", "ps", "-A", "-o", "pgid=,stat=")
+	if err != nil {
+		return true // cannot tell, so trust the signal check
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == strconv.Itoa(pgid) && !strings.HasPrefix(f[1], "Z") {
+			return true
+		}
+	}
+	return false
+}
+
 // Alive reports whether any member of the process group is still running.
 func (p Proc) Alive() bool {
-	if p.PID <= 1 || syscall.Kill(-p.PID, 0) != nil {
+	if p.PID <= 1 || !groupAlive(p.PID) {
 		return false
 	}
 	// If the leader is still there it must be the process we started.
@@ -260,7 +278,7 @@ func Start(dir string, c Command) (Proc, error) {
 	defer f.Close()
 	fmt.Fprintf(f, "$ %s\n", c.Run)
 	os.Remove(exitPath(path))
-	cmd := exec.Command("/bin/sh", "-c", `/bin/sh -c "$1"; s=$?; echo "$s" > "$2"; exit "$s"`, "lazydev", c.Run, exitPath(path))
+	cmd := exec.Command("/bin/sh", "-c", `/bin/sh -c "$1"; s=$?; echo "$s" > "$2"; exit "$s"`, "homedev", c.Run, exitPath(path))
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -287,10 +305,10 @@ func Stop(dir string) (int, error) {
 		}
 		n++
 		syscall.Kill(-p.PID, syscall.SIGTERM)
-		for i := 0; i < 30 && syscall.Kill(-p.PID, 0) == nil; i++ {
+		for i := 0; i < 30 && groupAlive(p.PID); i++ {
 			time.Sleep(100 * time.Millisecond)
 		}
-		if syscall.Kill(-p.PID, 0) == nil {
+		if groupAlive(p.PID) {
 			syscall.Kill(-p.PID, syscall.SIGKILL)
 		}
 	}

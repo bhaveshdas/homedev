@@ -35,7 +35,7 @@ var composeNames = []string{"compose.yaml", "compose.yml", "docker-compose.yml",
 
 var markers = append([]string{"package.json", "go.mod", "Cargo.toml", "pyproject.toml",
 	"requirements.txt", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts",
-	"Makefile", "justfile", "Justfile", ".lazydev.yml"}, composeNames...)
+	"Makefile", "justfile", "Justfile", ".homedev.yml"}, composeNames...)
 
 // Subfolders that, when two or more exist, make their parent a single project.
 var serviceDirs = []string{"frontend", "backend", "web", "api", "server", "client", "app"}

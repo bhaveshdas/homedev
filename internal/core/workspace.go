@@ -15,7 +15,7 @@ import (
 
 // Notes live outside the repositories so they are never committed by accident.
 func NotePath(dir string) string {
-	return expand("~/.local/share/lazydev/notes/" + strings.ReplaceAll(strings.TrimPrefix(dir, "/"), "/", "__") + ".md")
+	return expand("~/.local/share/homedev/notes/" + strings.ReplaceAll(strings.TrimPrefix(dir, "/"), "/", "__") + ".md")
 }
 
 func ReadNote(dir string) string {
@@ -41,7 +41,7 @@ func AddNote(dir, text string) error {
 // Workspaces maps a name to project folders, in start order.
 type Workspaces map[string][]string
 
-func workspaceFile() string { return expand("~/.config/lazydev/workspaces.yml") }
+func workspaceFile() string { return expand("~/.config/homedev/workspaces.yml") }
 
 func LoadWorkspaces() (Workspaces, error) {
 	w := Workspaces{}

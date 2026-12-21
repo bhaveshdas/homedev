@@ -234,7 +234,7 @@ func pick(dir string) ([]Command, []string) {
 	return out, stack
 }
 
-// resolve adds multi-service folders and .lazydev.yml overrides to pick.
+// resolve adds multi-service folders and .homedev.yml overrides to pick.
 func resolve(dir string) ([]Command, []string) {
 	cmds, stack := pick(dir)
 	if svcs := nestedServices(dir); !hasMarker(dir) && len(svcs) > 0 {
@@ -268,14 +268,14 @@ func resolve(dir string) ([]Command, []string) {
 	var override struct {
 		Commands map[string]string `yaml:"commands"`
 	}
-	yaml.Unmarshal([]byte(read(dir, ".lazydev.yml")), &override)
+	yaml.Unmarshal([]byte(read(dir, ".homedev.yml")), &override)
 	names := make([]string, 0, len(override.Commands))
 	for n := range override.Commands {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		c := Command{n, override.Commands[n], ".lazydev.yml"}
+		c := Command{n, override.Commands[n], ".homedev.yml"}
 		if i := slices.IndexFunc(cmds, func(x Command) bool { return x.Name == n }); i >= 0 {
 			cmds[i] = c
 		} else {

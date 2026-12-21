@@ -12,7 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazydev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/core"
 )
 
 // prompt asks for one line of text.

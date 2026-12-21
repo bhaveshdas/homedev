@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config is read from ~/.config/lazydev/config.yml.
+// Config is read from ~/.config/homedev/config.yml.
 type Config struct {
 	Roots  []string `yaml:"roots"`
 	Depth  int      `yaml:"depth"`
@@ -30,8 +30,8 @@ func expand(p string) string {
 	return p
 }
 
-func ConfigPath() string { return expand("~/.config/lazydev/config.yml") }
-func StateDir() string   { return expand("~/.local/state/lazydev") }
+func ConfigPath() string { return expand("~/.config/homedev/config.yml") }
+func StateDir() string   { return expand("~/.local/state/homedev") }
 
 func LoadConfig() (Config, error) {
 	c := Config{Roots: []string{"~"}, Depth: 5, StaleHours: 12}

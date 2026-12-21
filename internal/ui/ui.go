@@ -13,7 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"lazydev/internal/core"
+	"github.com/bhaveshdas/homedev/internal/core"
 )
 
 const (
@@ -336,7 +336,7 @@ func (m *model) gated(p core.Project, what []string, then func() tea.Cmd) tea.Cm
 func (m *model) run(p core.Project, name string) tea.Cmd {
 	c, ok := p.Command(name)
 	if !ok {
-		return note("no %q command in %s: add it under commands: in .lazydev.yml", name, p.Name)
+		return note("no %q command in %s: add it under commands: in .homedev.yml", name, p.Name)
 	}
 	return m.gated(p, core.Explain(p, c), func() tea.Cmd { return m.launch(p, c) })
 }
@@ -614,7 +614,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "s":
 		return m.run(p, "start")
 	case "S":
-		m.ask("Stop everything lazydev started in "+p.Name+"?", stop(p))
+		m.ask("Stop everything homedev started in "+p.Name+"?", stop(p))
 	case "r":
 		if c, found := p.Command("start"); found {
 			return m.gated(p, core.Explain(p, c), func() tea.Cmd {
@@ -658,7 +658,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		return tea.ExecProcess(c, func(error) tea.Msg { return doneMsg{} })
 	case "o":
 		if ls := m.listeners(p); len(ls) > 0 {
-			return quiet("open browser", p.Path, "open", fmt.Sprintf("http://localhost:%d", ls[0].Port))
+			return quiet("open browser", p.Path, core.Opener(), fmt.Sprintf("http://localhost:%d", ls[0].Port))
 		}
 		return note("%s has no listening port", p.Name)
 	case "g":

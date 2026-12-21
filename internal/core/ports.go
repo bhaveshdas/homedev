@@ -26,12 +26,12 @@ func hasWords(script, words string) bool {
 }
 
 // ExpectedPorts guesses which ports starting a project will take. It only reads
-// files. Ports set in .lazydev.yml (ports: [3000]) replace the guess.
+// files. Ports set in .homedev.yml (ports: [3000]) replace the guess.
 func ExpectedPorts(p Project) []int {
 	var override struct {
 		Ports []int `yaml:"ports"`
 	}
-	yaml.Unmarshal([]byte(read(p.Path, ".lazydev.yml")), &override)
+	yaml.Unmarshal([]byte(read(p.Path, ".homedev.yml")), &override)
 	if override.Ports != nil {
 		return override.Ports
 	}
