@@ -73,6 +73,8 @@ type model struct {
 	usage        []string // docker disk and memory report
 	confirm      string
 	onYes        tea.Cmd
+	review       []string // what will run, shown while asking for trust
+	approve      func() tea.Cmd
 	note         noteMsg
 	scanning     bool
 	loaded       bool // first system snapshot has arrived
@@ -284,12 +286,32 @@ func stop(p core.Project) tea.Cmd {
 	}
 }
 
+// gated runs then, first asking the user to trust the project if needed.
+func (m *model) gated(p core.Project, what []string, then func() tea.Cmd) tea.Cmd {
+	if core.Trusted(p.Path) {
+		return then()
+	}
+	m.review = append([]string{"Trust " + p.Name + "?", p.Path, "", "This will run:"}, what...)
+	m.confirm = "Trust " + p.Name + "? Only if you trust where this code came from."
+	m.approve = func() tea.Cmd {
+		if err := core.Trust(p.Path); err != nil {
+			return func() tea.Msg { return fail(err) }
+		}
+		return then()
+	}
+	return nil
+}
+
 func (m *model) run(p core.Project, name string) tea.Cmd {
 	c, ok := p.Command(name)
 	if !ok {
 		return note("no %q command in %s: add it under commands: in .lazydev.yml", name, p.Name)
 	}
-	if name == "start" || strings.HasSuffix(name, ":start") || name == "dev" {
+	return m.gated(p, core.Explain(p, c), func() tea.Cmd { return m.launch(p, c) })
+}
+
+func (m *model) launch(p core.Project, c core.Command) tea.Cmd {
+	if name := c.Name; name == "start" || strings.HasSuffix(name, ":start") || name == "dev" {
 		if cf := core.Conflicts(m.projects, p, m.sys.listeners, m.sys.containers); len(cf) > 0 {
 			m.ask(cf[0].String()+". Start "+p.Name+" anyway?", start(p, c))
 			return nil
@@ -415,6 +437,14 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	k := msg.String()
 	if k == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.approve != nil {
+		then := m.approve
+		m.approve, m.review, m.confirm = nil, nil, ""
+		if k == "y" {
+			return then()
+		}
+		return note("not trusted, nothing was run")
 	}
 	if m.confirm != "" {
 		m.confirm = ""
@@ -551,7 +581,10 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		m.ask("Stop everything lazydev started in "+p.Name+"?", stop(p))
 	case "r":
 		if c, found := p.Command("start"); found {
-			m.ask("Restart "+p.Name+"?", tea.Sequence(stop(p), start(p, c)))
+			return m.gated(p, core.Explain(p, c), func() tea.Cmd {
+				m.ask("Restart "+p.Name+"?", tea.Sequence(stop(p), start(p, c)))
+				return nil
+			})
 		}
 	case "t":
 		return m.run(p, "test")
@@ -600,13 +633,19 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if ui == "" || !m.git[p.Path].Repo {
 			return note("needs a git repo and lazygit (or git_ui: in config)")
 		}
-		c := exec.Command(ui)
-		c.Dir = p.Path
-		return tea.ExecProcess(c, func(error) tea.Msg { return doneMsg{} })
+		return m.gated(p, []string{"$ " + ui, "  git can run this repository's hooks and config"}, func() tea.Cmd {
+			c := exec.Command(ui)
+			c.Dir = p.Path
+			return tea.ExecProcess(c, func(error) tea.Msg { return doneMsg{} })
+		})
 	case "f", "p", "P":
 		g := m.git[p.Path]
 		if !g.Repo {
 			return note("%s is not a git repository", p.Name)
+		}
+		if !core.Trusted(p.Path) {
+			return m.gated(p, []string{"git, which can run this repository's hooks and config"},
+				func() tea.Cmd { return note("trusted, press %s again", k) })
 		}
 		switch k {
 		case "f":
@@ -622,9 +661,13 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if !slices.Contains(p.Stack, "docker") {
 			return note("no compose file in %s", p.Name)
 		}
-		return foreground(p.Path, "docker compose up -d")
+		return m.gated(p, []string{"$ docker compose up -d", "  services come from this project's compose file"},
+			func() tea.Cmd { return foreground(p.Path, "docker compose up -d") })
 	case "D":
-		m.ask("docker compose down in "+p.Name+"?", quiet("compose down", p.Path, "docker", "compose", "down"))
+		return m.gated(p, []string{"$ docker compose down"}, func() tea.Cmd {
+			m.ask("docker compose down in "+p.Name+"?", quiet("compose down", p.Path, "docker", "compose", "down"))
+			return nil
+		})
 	case "L":
 		if f := logFile(p); f != "" {
 			return foreground(p.Path, "echo 'ctrl-c to stop following'; tail -n 500 -f '"+strings.ReplaceAll(f, "'", `'\''`)+"'")

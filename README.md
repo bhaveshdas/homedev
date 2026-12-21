@@ -50,3 +50,11 @@ is expected to use is taken; set `ports: [3000]` in `.lazydev.yml` to be exact.
 
 `dev ls|info|ports|stale --json` is for scripts and agents. `dev agents` prints
 instructions to paste into AGENTS.md or CLAUDE.md.
+
+## Trust
+
+The first time you run anything in a project, `dev` shows what will run and asks.
+It asks again when a file that defines commands changes (for `package.json`, only
+its scripts). Scripts and agents cannot answer the prompt; run `dev trust`
+yourself. Trust covers the command definitions, not the code they execute, and
+is not a sandbox.

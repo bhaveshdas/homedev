@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -30,6 +31,7 @@ IN A PROJECT  (or add a project name: dev test tracker)
   dev <script>                any script, make target or recipe
   dev test -- <args>          pass arguments through
   dev cmds | info             what can run here | summary
+  dev trust | untrust         allow or revoke running this project
   dev session                 open or resume a tmux session
   dev note -- "text"          add a note (dev note: read them)
 
@@ -114,6 +116,27 @@ func printJSON(v any) error {
 	e.SetIndent("", "  ")
 	e.SetEscapeHTML(false)
 	return e.Encode(v)
+}
+
+// ensureTrusted asks at a terminal. Scripts and agents get an error instead.
+func ensureTrusted(p core.Project, what []string) error {
+	if core.Trusted(p.Path) {
+		return nil
+	}
+	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), ioctlGetTermios); err != nil {
+		return fmt.Errorf("%s is not trusted: a person needs to run `dev trust` in %s", p.Name, p.Path)
+	}
+	fmt.Fprintf(os.Stderr, "%s (%s) is not trusted yet. This will run:\n", p.Name, p.Path)
+	for _, l := range what {
+		fmt.Fprintln(os.Stderr, "  "+l)
+	}
+	fmt.Fprint(os.Stderr, "Trust this project? [y/N] ")
+	var answer string
+	fmt.Scanln(&answer)
+	if answer != "y" && answer != "Y" {
+		return errors.New("not trusted, nothing was run")
+	}
+	return core.Trust(p.Path)
 }
 
 func attach(name string, dirs []string) error {
@@ -289,9 +312,25 @@ func run(args []string) error {
 		}
 	case "session":
 		return attach(p.Name, []string{p.Path})
+	case "trust":
+		if core.Trusted(p.Path) {
+			fmt.Println(p.Name, "is already trusted")
+			return nil
+		}
+		var what []string
+		for _, c := range p.Commands {
+			what = append(what, c.Name+":")
+			what = append(what, core.Explain(p, c)...)
+		}
+		return ensureTrusted(p, what)
+	case "untrust":
+		return core.Untrust(p.Path)
 	case "up":
 		c, err := command(p, "start")
 		if err != nil {
+			return err
+		}
+		if err := ensureTrusted(p, core.Explain(p, c)); err != nil {
 			return err
 		}
 		x, err := core.Start(p.Path, c)
@@ -342,6 +381,9 @@ func run(args []string) error {
 			for _, a := range extra {
 				line += " '" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 			}
+		}
+		if err := ensureTrusted(p, core.Explain(p, c)); err != nil {
+			return err
 		}
 		fmt.Fprintf(os.Stderr, "▶ %s: %s\n", p.Name, line)
 		return passthrough(p.Path, line)

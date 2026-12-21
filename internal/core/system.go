@@ -130,7 +130,7 @@ type Git struct {
 
 // git runs with fsmonitor off so merely scanning a repo can't execute its hooks.
 func git(dir string, args ...string) string {
-	out, _ := output(dir, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
+	out, _ := output(dir, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"}, args...)...)
 	return strings.TrimRight(out, "\n")
 }
 
@@ -140,7 +140,11 @@ func GitStatus(dir string) Git {
 		return g
 	}
 	g.Repo = true
-	for _, l := range strings.Split(git(dir, "status", "--porcelain=v1", "--branch"), "\n") {
+	if riskyGitConfig.MatchString(read(dir, ".git/config")) && !Trusted(dir) {
+		g.Branch = "hidden until trusted (repo config can run programs)"
+		return g
+	}
+	for _, l := range strings.Split(git(dir, "status", "--porcelain=v1", "--branch", "--ignore-submodules=all"), "\n") {
 		if strings.HasPrefix(l, "## ") {
 			head, track, _ := strings.Cut(l[3:], " [")
 			g.Branch, _, g.Upstream = strings.Cut(head, "...")
@@ -231,6 +235,9 @@ func LogPath(dir, command string) string {
 
 // Start runs a command detached in its own process group, logging to a file.
 func Start(dir string, c Command) (Proc, error) {
+	if !Trusted(dir) {
+		return Proc{}, ErrUntrusted
+	}
 	defer lock()()
 	ps := Procs()
 	for _, p := range ps {

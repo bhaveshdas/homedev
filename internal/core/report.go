@@ -9,6 +9,7 @@ type Report struct {
 	Stack         []string          `json:"stack"`
 	Description   string            `json:"description,omitempty"`
 	Running       bool              `json:"running"`
+	Trusted       bool              `json:"trusted"`
 	Commands      map[string]string `json:"commands"`
 	Listening     []PortUse         `json:"listening"`
 	Containers    []string          `json:"running_containers"`
@@ -60,7 +61,7 @@ func Describe(all, some []Project, full bool) []Report {
 	procs := Procs()
 	out := []Report{}
 	for _, p := range some {
-		r := Report{Name: p.Name, Path: p.Path, Stack: orEmpty(p.Stack), Description: p.Desc,
+		r := Report{Name: p.Name, Path: p.Path, Stack: orEmpty(p.Stack), Description: p.Desc, Trusted: Trusted(p.Path),
 			Commands: map[string]string{}, Listening: []PortUse{}, Containers: []string{},
 			ExpectedPorts: orEmpty(ExpectedPorts(p)), Conflicts: orEmpty(Conflicts(all, p, ls, cs)), Warnings: orEmpty(p.Warnings)}
 		for _, c := range p.Commands {

@@ -159,6 +159,10 @@ func (m *model) View() string {
 	var right []string
 	rat := 0
 	switch {
+	case m.review != nil:
+		for _, l := range m.review {
+			right = append(right, strings.Split(ansi.Hardwrap(l, rw-4, true), "\n")...)
+		}
 	case m.showLeft:
 		right, rat = m.leftoverView()
 	case m.showSpaces:
