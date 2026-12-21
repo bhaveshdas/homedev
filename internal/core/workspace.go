@@ -85,25 +85,64 @@ func Toggle(name, dir string) (added bool, err error) {
 	return added, os.WriteFile(workspaceFile(), b, 0o600)
 }
 
-// StartAll starts each project in the background and reports one line each.
-func StartAll(dirs []string) (report []string) {
+// startGrace is how long a new process is watched for an immediate crash.
+const startGrace = 1500 * time.Millisecond
+
+// StartAll starts each project in the background. It reports one line per
+// service, failures first, and returns an error if anything is not running.
+// Something already running is not a failure.
+func StartAll(dirs []string) (report []string, err error) {
+	var failed, fine []string
+	type launch struct {
+		name string
+		proc Proc
+	}
+	var launched []launch
+	broken := map[string]bool{} // projects with at least one failure
+	fail := func(dir, line string) {
+		failed, broken[dir] = append(failed, line), true
+	}
 	for _, d := range dirs {
 		p := Load(d)
-		for _, w := range StartWarnings(p) {
-			report = append(report, p.Name+": warning, "+w)
-		}
 		c, ok := p.Command("start")
 		if !ok {
-			report = append(report, p.Name+": no start command")
-		} else if _, err := StartCommand(p, c); errors.Is(err, ErrUntrusted) {
-			report = append(report, p.Name+": not approved, run `dev up` there once")
-		} else if err != nil {
-			report = append(report, p.Name+": "+err.Error())
-		} else {
-			report = append(report, p.Name+": started")
+			fail(d, p.Name+": no start command")
+			continue
+		}
+		for _, w := range StartWarnings(p) {
+			fine = append(fine, p.Name+": warning, "+w)
+		}
+		for _, part := range partsOf(p, c) {
+			name := p.Name
+			if part.Name != c.Name {
+				name += " " + part.Name
+			}
+			switch x, e := Start(d, part); {
+			case errors.Is(e, ErrRunning):
+				fine = append(fine, name+": already running")
+			case errors.Is(e, ErrUntrusted):
+				fail(d, name+": not approved, run `dev up` there once")
+			case e != nil:
+				fail(d, name+": "+e.Error())
+			default:
+				launched = append(launched, launch{name, x})
+			}
 		}
 	}
-	return
+	if len(launched) > 0 {
+		time.Sleep(startGrace)
+	}
+	for _, l := range launched {
+		if !l.proc.Alive() && l.proc.Failed() {
+			fail(l.proc.Dir, l.name+": "+l.proc.State())
+		} else {
+			fine = append(fine, l.name+": started")
+		}
+	}
+	if len(broken) > 0 {
+		err = fmt.Errorf("%d of %d projects did not start", len(broken), len(dirs))
+	}
+	return append(failed, fine...), err
 }
 
 func StopAll(dirs []string) (n int, err error) {

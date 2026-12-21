@@ -120,7 +120,10 @@ func (m *model) workspaceKey(k string, p core.Project) tea.Cmd {
 			}
 		}
 		m.showSpaces = false
-		return func() tea.Msg { return noteMsg{text: strings.Join(core.StartAll(dirs), " · ")} }
+		return func() tea.Msg {
+			report, err := core.StartAll(dirs)
+			return noteMsg{text: strings.Join(report, " · "), bad: err != nil}
+		}
 	case "S":
 		m.ask("Stop everything in workspace "+name+"?", func() tea.Msg {
 			n, err := core.StopAll(dirs)

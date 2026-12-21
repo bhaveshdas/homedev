@@ -21,19 +21,23 @@ func Belongs(dir, project string) bool {
 	return true
 }
 
+// partsOf is the commands that are run separately to run c.
+func partsOf(p Project, c Command) (parts []Command) {
+	for _, name := range c.Parts {
+		if sub, ok := p.Command(name); ok {
+			parts = append(parts, sub)
+		}
+	}
+	if len(parts) == 0 {
+		return []Command{c}
+	}
+	return parts
+}
+
 // StartCommand runs c in the background. A multi-service command becomes one
 // process per service, so each has its own log, state and exit code.
 func StartCommand(p Project, c Command) (started []Proc, err error) {
-	parts := []Command{c}
-	if len(c.Parts) > 0 {
-		parts = nil
-		for _, name := range c.Parts {
-			if sub, ok := p.Command(name); ok {
-				parts = append(parts, sub)
-			}
-		}
-	}
-	for _, part := range parts {
+	for _, part := range partsOf(p, c) {
 		x, e := Start(p.Path, part)
 		if e != nil {
 			err = errors.Join(err, e)

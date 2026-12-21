@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -263,6 +264,9 @@ func fileName(readable string, identity ...string) string {
 	return n + "-" + digest(identity...)[:8]
 }
 
+// ErrRunning means the command is already running for this project.
+var ErrRunning = errors.New("already running")
+
 // Start runs a command detached in its own process group, logging to a file.
 func Start(dir string, c Command) (Proc, error) {
 	if !Trusted(dir, c) {
@@ -273,7 +277,7 @@ func Start(dir string, c Command) (Proc, error) {
 	for _, p := range loadProcs() {
 		if p.Dir == dir && p.Command == c.Name {
 			if p.Alive() {
-				return p, fmt.Errorf("%s is already running (pid %d)", c.Name, p.PID)
+				return p, fmt.Errorf("%s is %w (pid %d)", c.Name, ErrRunning, p.PID)
 			}
 			continue // replaces the finished run
 		}

@@ -231,9 +231,11 @@ func workspace(verb, name string) error {
 	}
 	switch verb {
 	case "up":
-		for _, l := range core.StartAll(dirs) {
+		report, err := core.StartAll(dirs)
+		for _, l := range report {
 			fmt.Println(l)
 		}
+		return err
 	case "down", "stop":
 		n, err := core.StopAll(dirs)
 		fmt.Printf("stopped %d process(es)\n", n)
@@ -243,7 +245,6 @@ func workspace(verb, name string) error {
 	default:
 		return fmt.Errorf("workspaces support up, down and session, not %q", verb)
 	}
-	return nil
 }
 
 // version is set at build time.
