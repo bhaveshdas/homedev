@@ -15,7 +15,7 @@ import (
 
 // Notes live outside the repositories so they are never committed by accident.
 func NotePath(dir string) string {
-	return expand("~/.local/share/homedev/notes/" + strings.ReplaceAll(strings.TrimPrefix(dir, "/"), "/", "__") + ".md")
+	return expand("~/.local/share/homedev/notes/" + fileName(dir, dir) + ".md")
 }
 
 func ReadNote(dir string) string {
@@ -96,7 +96,7 @@ func StartAll(dirs []string) (report []string) {
 		if !ok {
 			report = append(report, p.Name+": no start command")
 		} else if _, err := StartCommand(p, c); errors.Is(err, ErrUntrusted) {
-			report = append(report, p.Name+": not trusted, run `dev trust` there first")
+			report = append(report, p.Name+": not approved, run `dev up` there once")
 		} else if err != nil {
 			report = append(report, p.Name+": "+err.Error())
 		} else {

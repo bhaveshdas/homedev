@@ -37,11 +37,12 @@ func project(t *testing.T, scripts string) (*model, core.Project) {
 }
 
 func TestUntrustedProjectShowsEverythingAndRefuses(t *testing.T) {
-	var long []string
+	scripts := []string{`"test":"echo ok"`}
 	for i := range 40 {
-		long = append(long, fmt.Sprintf("echo step%d", i))
+		scripts = append(scripts, fmt.Sprintf(`"s%02d":"echo step%d"`, i, i))
 	}
-	m, p := project(t, `{"test":"`+strings.Join(long, " && ")+` && touch LAST"}`)
+	scripts = append(scripts, `"zz":"touch LAST"`)
+	m, p := project(t, "{"+strings.Join(scripts, ",")+"}")
 	press(m, "t")
 	if m.approve == nil {
 		t.Fatal("no trust prompt")
@@ -52,10 +53,10 @@ func TestUntrustedProjectShowsEverythingAndRefuses(t *testing.T) {
 		seen += m.View()
 	}
 	if m.approve == nil || !strings.Contains(seen, "LAST") {
-		t.Error("the end of a long command must be reachable before answering")
+		t.Error("the end of a long review must be reachable before answering")
 	}
 	press(m, "x")
-	if m.approve != nil || core.Trusted(p.Path) {
+	if m.approve != nil || len(p.Commands) == 0 || core.Trusted(p.Path, p.Commands[0]) {
 		t.Error("any other key must decline")
 	}
 }

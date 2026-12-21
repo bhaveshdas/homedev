@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -43,14 +42,6 @@ type source struct {
 	verbs   map[string]string // language defaults
 }
 
-func read(dir, name string) string {
-	b, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func nodeManager(dir string) string {
@@ -72,15 +63,12 @@ func detect(dir string) (srcs []source, stack []string) {
 			stack = append(stack, name)
 		}
 	}
-	for _, f := range []string{"justfile", "Justfile"} {
-		if body := read(dir, f); body != "" {
-			srcs = append(srcs, targets("just", body))
-			break
-		}
+	if f := justfile(dir); f != "" {
+		srcs = append(srcs, targets("just", read(dir, f)))
 	}
-	if body := read(dir, "Makefile"); body != "" {
+	if f := makefile(dir); f != "" {
 		add("make")
-		srcs = append(srcs, targets("make", body))
+		srcs = append(srcs, targets("make", read(dir, f)))
 	}
 	if body := read(dir, "package.json"); body != "" {
 		add("node")

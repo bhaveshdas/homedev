@@ -9,7 +9,7 @@ type Report struct {
 	Stack         []string          `json:"stack"`
 	Description   string            `json:"description,omitempty"`
 	Running       bool              `json:"running"`
-	Trusted       bool              `json:"trusted"`
+	Approved      []string          `json:"approved_commands"`
 	Commands      map[string]string `json:"commands"`
 	Background    []Background      `json:"background"`
 	Listening     []PortUse         `json:"listening"`
@@ -40,6 +40,22 @@ type GitReport struct {
 	Changed int    `json:"changed_files"`
 	Ahead   int    `json:"ahead"`
 	Behind  int    `json:"behind"`
+	// Hidden: the repository is not approved, so the counts are unknown.
+	Hidden bool `json:"hidden"`
+}
+
+func approved(p Project) []string {
+	out := []string{}
+	a := loadTrust()[p.Path]
+	if len(a.Commands) == 0 || a.Files != fingerprint(p.Path) {
+		return out
+	}
+	for _, c := range p.Commands {
+		if slices.Contains(a.Commands, key(c)) {
+			out = append(out, c.Name)
+		}
+	}
+	return out
 }
 
 func Ports(all []Project, ls []Listener) []PortUse {
@@ -68,7 +84,7 @@ func Describe(all, some []Project, full bool) []Report {
 	procs := Procs()
 	out := []Report{}
 	for _, p := range some {
-		r := Report{Name: p.Name, Path: p.Path, Stack: orEmpty(p.Stack), Description: p.Desc, Trusted: Trusted(p.Path),
+		r := Report{Name: p.Name, Path: p.Path, Stack: orEmpty(p.Stack), Description: p.Desc, Approved: approved(p),
 			Commands: map[string]string{}, Listening: []PortUse{}, Containers: []string{},
 			ExpectedPorts: orEmpty(ExpectedPorts(p)), Conflicts: orEmpty(Conflicts(all, p, ls, cs)), Warnings: orEmpty(p.Warnings)}
 		for _, c := range p.Commands {
@@ -99,7 +115,7 @@ func Describe(all, some []Project, full bool) []Report {
 			slices.ContainsFunc(procs, func(x Proc) bool { return Belongs(x.Dir, p.Path) })
 		if full {
 			if g := GitStatus(p.Path); g.Repo {
-				r.Git = &GitReport{g.Branch, len(g.Changes), g.Ahead, g.Behind}
+				r.Git = &GitReport{g.Branch, len(g.Changes), g.Ahead, g.Behind, g.Hidden}
 			}
 			r.Notes = ReadNote(p.Path)
 		}

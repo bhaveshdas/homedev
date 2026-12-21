@@ -1,7 +1,6 @@
 package core
 
 import (
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ func services2(t *testing.T) Project {
 	t.Setenv("HOME", t.TempDir())
 	d := tree(t, map[string]string{".git/HEAD": "",
 		"frontend/package.json": `{"scripts":{"dev":"exit 1"}}`, "backend/package.json": `{"scripts":{"dev":"sleep 20"}}`})
-	Trust(d)
 	return Load(d)
 }
 
@@ -24,11 +22,12 @@ func TestOneFailedServiceIsReported(t *testing.T) {
 	for i := range p.Commands {
 		switch p.Commands[i].Name {
 		case "frontend:start":
-			p.Commands[i].Run = "exit 1"
+			p.Commands[i].Run, p.Commands[i].Source = "exit 1", ""
 		case "backend:start":
-			p.Commands[i].Run = "sleep 20"
+			p.Commands[i].Run, p.Commands[i].Source = "sleep 20", ""
 		}
 	}
+	approve(t, p.Path, p.Commands...)
 	started, err := StartCommand(p, c)
 	defer Stop(p.Path)
 	if err != nil || len(started) != 2 {
@@ -62,8 +61,9 @@ func TestSubfolderRunsBelongToTheirRepo(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := tree(t, map[string]string{".git/HEAD": "", "web/x": "", "nested/.git/HEAD": ""})
 	for _, d := range []string{root + "/web", root + "/nested"} {
-		Trust(d)
-		if _, err := Start(d, Command{Name: "start", Run: "sleep 20"}); err != nil {
+		nap := Command{Name: "start", Run: "sleep 20"}
+		approve(t, d, nap)
+		if _, err := Start(d, nap); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -77,5 +77,4 @@ func TestSubfolderRunsBelongToTheirRepo(t *testing.T) {
 	if left := Procs(); len(left) != 1 || left[0].Dir != root+"/nested" {
 		t.Errorf("nested repo must keep running: %v", left)
 	}
-	os.Remove(root)
 }

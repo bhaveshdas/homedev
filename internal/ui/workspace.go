@@ -115,8 +115,8 @@ func (m *model) workspaceKey(k string, p core.Project) tea.Cmd {
 	switch k {
 	case "s", "enter":
 		for _, d := range dirs {
-			if !core.Trusted(d) {
-				return note("%s is not trusted yet: select it and press s once", filepath.Base(d))
+			if c, ok := core.Load(d).Command("start"); ok && !core.Trusted(d, c) {
+				return note("%s is not approved yet: select it and press s once", filepath.Base(d))
 			}
 		}
 		m.showSpaces = false

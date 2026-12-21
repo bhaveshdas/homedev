@@ -319,16 +319,17 @@ func stop(p core.Project) tea.Cmd {
 	}
 }
 
-// gated runs then, first asking the user to trust the project if needed.
-func (m *model) gated(p core.Project, what []string, then func() tea.Cmd) tea.Cmd {
-	if core.Trusted(p.Path) {
+// gated runs then, first asking the user to approve the command if needed.
+func (m *model) gated(p core.Project, c core.Command, then func() tea.Cmd) tea.Cmd {
+	if core.Trusted(p.Path, c) {
 		return then()
 	}
-	m.review = append([]string{"Trust " + p.Name + "?", p.Path, "", "This will run:"}, what...)
-	m.confirm = "Trust " + p.Name + "? Only if you trust where this code came from."
+	r := core.NewReview(p, c)
+	m.review = append([]string{"Approve " + c.Name + " in " + p.Name + "?", p.Path, "", "This will run:"}, r.Lines...)
+	m.confirm = "Approve? Only if you trust where this code came from."
 	m.reviewTop = 0
 	m.approve = func() tea.Cmd {
-		if err := core.Trust(p.Path); err != nil {
+		if err := r.Approve(); err != nil {
 			return func() tea.Msg { return fail(err) }
 		}
 		return then()
@@ -355,7 +356,7 @@ func (m *model) run(p core.Project, name string) tea.Cmd {
 	if !ok {
 		return note("no %q command in %s: add it under commands: in .homedev.yml", name, p.Name)
 	}
-	return m.gated(p, core.Explain(p, c), func() tea.Cmd { return m.launch(p, c) })
+	return m.gated(p, c, func() tea.Cmd { return m.launch(p, c) })
 }
 
 func (m *model) launch(p core.Project, c core.Command) tea.Cmd {
@@ -483,6 +484,12 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		case "k", "up":
 			m.reviewTop = max(0, m.reviewTop-1)
+			return nil
+		case "ctrl+d", "pgdown":
+			m.reviewTop += 10
+			return nil
+		case "ctrl+u", "pgup":
+			m.reviewTop = max(0, m.reviewTop-10)
 			return nil
 		}
 		then := m.approve
@@ -636,7 +643,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "r":
 		p = m.reload(p)
 		if c, found := p.Command("start"); found {
-			return m.gated(p, core.Explain(p, c), func() tea.Cmd {
+			return m.gated(p, c, func() tea.Cmd {
 				m.ask("Restart "+p.Name+"?", tea.Sequence(stop(p), start(p, c)))
 				return nil
 			})
@@ -688,7 +695,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if ui == "" || !m.git[p.Path].Repo {
 			return note("needs a git repo and lazygit (or git_ui: in config)")
 		}
-		return m.gated(p, []string{"$ " + ui, "  git can run this repository's hooks and config"}, func() tea.Cmd {
+		return m.gated(p, core.GitCommand, func() tea.Cmd {
 			c := exec.Command(ui)
 			c.Dir = p.Path
 			return tea.ExecProcess(c, func(error) tea.Msg { return doneMsg{} })
@@ -698,9 +705,10 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if !g.Repo {
 			return note("%s is not a git repository", p.Name)
 		}
-		if !core.Trusted(p.Path) {
-			return m.gated(p, []string{"git, which can run this repository's hooks and config"},
-				func() tea.Cmd { return note("trusted, press %s again", k) })
+		if !core.GitTrusted(p.Path) {
+			return m.gated(p, core.GitCommand, func() tea.Cmd {
+				return tea.Batch(note("approved, press %s again", k), gitFor(p.Path))
+			})
 		}
 		switch k {
 		case "f":
@@ -716,10 +724,10 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if !slices.Contains(p.Stack, "docker") {
 			return note("no compose file in %s", p.Name)
 		}
-		return m.gated(p, []string{"$ docker compose up -d", "  services come from this project's compose file"},
-			func() tea.Cmd { return foreground(p.Path, "docker compose up -d") })
+		c := core.Command{Name: "compose up", Run: "docker compose up -d"}
+		return m.gated(p, c, func() tea.Cmd { return foreground(p.Path, c.Run) })
 	case "D":
-		return m.gated(p, []string{"$ docker compose down"}, func() tea.Cmd {
+		return m.gated(p, core.Command{Name: "compose down", Run: "docker compose down"}, func() tea.Cmd {
 			m.ask("docker compose down in "+p.Name+"?", quiet("compose down", p.Path, "docker", "compose", "down"))
 			return nil
 		})
@@ -736,7 +744,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		}
 		l := rows[m.row]
 		m.ask(fmt.Sprintf("Kill %s (pid %d) on port %d?", l.Proc, l.PID, l.Port), func() tea.Msg {
-			if err := core.Kill(l.PID); err != nil {
+			if err := core.StopLeftover(core.Leftover{Kind: "process", PID: l.PID, Ports: []int{l.Port}}); err != nil {
 				return fail(err)
 			}
 			return noteMsg{text: fmt.Sprintf("sent SIGTERM to pid %d", l.PID)}

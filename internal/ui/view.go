@@ -270,11 +270,15 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 		add("", field("path", strings.Replace(p.Path, home, "~", 1)), field("stack", strings.Join(p.Stack, ", ")))
 		if g.Repo {
 			state := green.Render("clean")
-			if len(g.Changes) > 0 {
+			if g.Hidden {
+				state = dim.Render("changes hidden until approved (press f)")
+			} else if len(g.Changes) > 0 {
 				state = yellow.Render(fmt.Sprintf("%d changed", len(g.Changes)))
 			}
 			sync := fmt.Sprintf("↑%d ↓%d", g.Ahead, g.Behind)
-			if !g.Upstream {
+			if g.Hidden {
+				sync = ""
+			} else if !g.Upstream {
 				sync = dim.Render("no upstream")
 			}
 			add(field("git", g.Branch+"  "+state+"  "+sync))
@@ -340,6 +344,10 @@ func (m *model) detail(p core.Project, height int) (out []string, sel int) {
 	case tabGit:
 		if !g.Repo {
 			add(dim.Render("not a git repository"))
+			break
+		}
+		if g.Hidden {
+			add(field("branch", g.Branch), "", dim.Render("git has not been run here: a repository's config can run programs."), dim.Render("Press f to review and approve, or run any command."))
 			break
 		}
 		add(field("branch", g.Branch), "", title.Render(fmt.Sprintf("Changes (%d)", len(g.Changes))))

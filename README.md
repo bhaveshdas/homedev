@@ -14,7 +14,8 @@ Needs Go 1.26.4+ and `make`:
     git clone https://github.com/bhaveshdas/homedev && cd homedev && make install
 
 This puts `homedev` in `~/.local/bin` and links `dev` to it, unless you already
-have a `dev` command. Releases also carry prebuilt archives.
+have a `dev` command. Once a version is tagged, its release carries prebuilt archives: put the
+`homedev` binary on your `PATH` and link `dev` to it.
 
 Run `dev doctor` to check the tools it uses: `git`, `lsof` and `ps` are needed;
 `docker`, `tmux`, `lazygit` and an editor are optional.
@@ -38,12 +39,20 @@ package.json), then language defaults, then Docker Compose.
       seed: ./scripts/seed.sh
     ports: [3000]
 
-## Trust
+## Approvals
 
-The first time you run anything in a project, `dev` shows what will run and asks.
-It asks again when a file that defines commands changes (for `package.json`, only
-its scripts). Scripts and agents cannot answer the prompt. Trust covers the
-command definitions, not the code they execute, and is not a sandbox.
+The first time you run a command in a project, `dev` shows it, along with the
+scripts, makefiles or compose files behind it, and asks. Each command is approved
+separately. Approvals lapse when a file that defines commands changes, and
+nothing is recorded if a file changes while you are reading.
+
+`git` is not run in a repository until you approve something in it, because a
+repository's config can run programs. Until then you see the branch but no change
+counts. `dev trust --git ~/code` allows git for the repositories already there.
+
+**This is a guard against surprises, not a security boundary.** Approved code, and
+the source files it calls, can do anything you can. A program that imitates a
+terminal can answer the prompt, so don't rely on it to contain an agent.
 
 ## Failures and logs
 

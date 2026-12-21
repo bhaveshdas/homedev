@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Project is one local development environment.
@@ -35,7 +36,7 @@ var composeNames = []string{"compose.yaml", "compose.yml", "docker-compose.yml",
 
 var markers = append([]string{"package.json", "go.mod", "Cargo.toml", "pyproject.toml",
 	"requirements.txt", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts",
-	"Makefile", "justfile", "Justfile", ".homedev.yml"}, composeNames...)
+	"Makefile", "makefile", "GNUmakefile", "justfile", "Justfile", ".justfile", ".homedev.yml"}, composeNames...)
 
 // Subfolders that, when two or more exist, make their parent a single project.
 var serviceDirs = []string{"frontend", "backend", "web", "api", "server", "client", "app"}
@@ -190,12 +191,11 @@ func Load(dir string) Project {
 // describe returns the first line of prose in the README.
 func describe(dir string) string {
 	for _, n := range []string{"README.md", "readme.md", "Readme.md", "README"} {
-		f, err := os.Open(filepath.Join(dir, n))
-		if err != nil {
+		body := read(dir, n)
+		if body == "" {
 			continue
 		}
-		defer f.Close()
-		s := bufio.NewScanner(f)
+		s := bufio.NewScanner(strings.NewReader(body))
 		fence := false
 		for i := 0; i < 60 && s.Scan(); i++ {
 			l := strings.TrimSpace(s.Text())
@@ -215,7 +215,8 @@ func describe(dir string) string {
 // clean drops control characters so file contents can't inject terminal escapes.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 32 || (r >= 127 && r < 160) {
+		// Cf covers bidirectional overrides, which can reorder what is shown.
+		if r < 32 || (r >= 127 && r < 160) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r

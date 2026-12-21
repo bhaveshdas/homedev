@@ -31,7 +31,8 @@ IN A PROJECT  (or add a project name: dev test tracker)
   dev <script>                any script, make target or recipe
   dev test -- <args>          pass arguments through
   dev cmds | info             what can run here | summary
-  dev trust | untrust         allow or revoke running this project
+  dev trust | untrust         approve every command here | revoke
+  dev trust --git <folder>    let dev run git in the repos under a folder
   dev session                 open or resume a tmux session
   dev note -- "text"          add a note (dev note: read them)
 
@@ -120,25 +121,67 @@ func printJSON(v any) error {
 	return e.Encode(v)
 }
 
-// ensureTrusted asks at a terminal. Scripts and agents get an error instead.
-func ensureTrusted(p core.Project, what []string) error {
-	if core.Trusted(p.Path) {
+// ensureApproved asks at a terminal. Without one it fails, which stops scripts
+// and most agents, though a program that fakes a terminal can still answer.
+func ensureApproved(p core.Project, cs ...core.Command) error {
+	var need []core.Command
+	for _, c := range cs {
+		if !core.Trusted(p.Path, c) {
+			need = append(need, c)
+		}
+	}
+	if len(need) == 0 {
 		return nil
 	}
 	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), ioctlGetTermios); err != nil {
-		return fmt.Errorf("%s is not trusted: a person needs to run `dev trust` in %s", p.Name, p.Path)
+		return fmt.Errorf("%s: %q is not approved: a person needs to run `dev trust` in %s", p.Name, need[0].Name, p.Path)
 	}
-	fmt.Fprintf(os.Stderr, "%s (%s) is not trusted yet. This will run:\n", p.Name, p.Path)
-	for _, l := range what {
+	r := core.NewReview(p, need...)
+	fmt.Fprintf(os.Stderr, "%s (%s) needs approval. This will run:\n", p.Name, p.Path)
+	for _, l := range r.Lines {
 		fmt.Fprintln(os.Stderr, "  "+l)
 	}
-	fmt.Fprint(os.Stderr, "Trust this project? [y/N] ")
+	fmt.Fprint(os.Stderr, "Approve? [y/N] ")
 	var answer string
 	fmt.Scanln(&answer)
 	if answer != "y" && answer != "Y" {
-		return errors.New("not trusted, nothing was run")
+		return errors.New("not approved, nothing was run")
 	}
-	return core.Trust(p.Path)
+	return r.Approve()
+}
+
+// trustGit allows git, and no commands, in every repository under folder.
+func trustGit(cfg core.Config, folder string) error {
+	root, err := filepath.Abs(folder)
+	if err != nil {
+		return err
+	}
+	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), ioctlGetTermios); err != nil {
+		return errors.New("a person needs to run this at a terminal")
+	}
+	var dirs []string
+	for _, p := range core.Discover(cfg) {
+		if _, err := os.Stat(filepath.Join(p.Path, ".git")); err == nil && core.Within(p.Path, root) && !core.GitTrusted(p.Path) {
+			dirs = append(dirs, p.Path)
+		}
+	}
+	if len(dirs) == 0 {
+		fmt.Println("nothing to approve under", root)
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "git will be allowed to run in:\n  %s\n", strings.Join(dirs, "\n  "))
+	fmt.Fprint(os.Stderr, "Only say yes if none of these came from someone you don't trust. Approve? [y/N] ")
+	var answer string
+	fmt.Scanln(&answer)
+	if answer != "y" && answer != "Y" {
+		return errors.New("not approved")
+	}
+	for _, d := range dirs {
+		if err := core.TrustGit(d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func attach(name string, dirs []string) error {
@@ -220,12 +263,19 @@ func run(args []string) error {
 		return ui.Run(cfg, cwd)
 	}
 	verb := args[0]
-	follow := slices.Contains(args, "-f")
+	follow := verb == "logs" && slices.Contains(args, "-f")
+	gitOnly := verb == "trust" && slices.Contains(args, "--git")
 	asJSON := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
-	args = slices.DeleteFunc(args[1:], func(a string) bool { return a == "-f" })
+	args = slices.DeleteFunc(args[1:], func(a string) bool { return (follow && a == "-f") || (gitOnly && a == "--git") })
 	if verb == "ws" {
 		return workspaces(cfg, args)
+	}
+	if gitOnly {
+		if len(args) != 1 {
+			return errors.New("usage: dev trust --git <folder>")
+		}
+		return trustGit(cfg, args[0])
 	}
 	name := ""
 	if len(args) > 1 {
@@ -351,16 +401,7 @@ func run(args []string) error {
 	case "session":
 		return attach(p.Name, []string{p.Path})
 	case "trust":
-		if core.Trusted(p.Path) {
-			fmt.Println(p.Name, "is already trusted")
-			return nil
-		}
-		var what []string
-		for _, c := range p.Commands {
-			what = append(what, c.Name+":")
-			what = append(what, core.Explain(p, c)...)
-		}
-		return ensureTrusted(p, what)
+		return ensureApproved(p, p.Commands...)
 	case "untrust":
 		return core.Untrust(p.Path)
 	case "up":
@@ -368,7 +409,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := ensureTrusted(p, core.Explain(p, c)); err != nil {
+		if err := ensureApproved(p, c); err != nil {
 			return err
 		}
 		started, err := core.StartCommand(p, c)
@@ -437,7 +478,9 @@ func run(args []string) error {
 	case "info":
 		g := core.GitStatus(p.Path)
 		fmt.Printf("%s\n%s\n\npath   %s\nstack  %s\n", p.Name, p.Desc, p.Path, strings.Join(p.Stack, ", "))
-		if g.Repo {
+		if g.Repo && g.Hidden {
+			fmt.Printf("git    %s (not approved, so git was not run)\n", g.Branch)
+		} else if g.Repo {
 			fmt.Printf("git    %s, %d changed, %d ahead, %d behind\n", g.Branch, len(g.Changes), g.Ahead, g.Behind)
 		}
 		for _, w := range p.Warnings {
@@ -457,7 +500,7 @@ func run(args []string) error {
 				line += " '" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 			}
 		}
-		if err := ensureTrusted(p, core.Explain(p, c)); err != nil {
+		if err := ensureApproved(p, c); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "▶ %s: %s\n", p.Name, line)

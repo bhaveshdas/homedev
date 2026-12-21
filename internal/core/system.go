@@ -126,6 +126,7 @@ type Git struct {
 	Ahead, Behind    int
 	Upstream         bool
 	Changes, Commits []string
+	Hidden           bool // git was not run: the repository is not approved
 }
 
 // git runs with fsmonitor off so merely scanning a repo can't execute its hooks.
@@ -140,8 +141,14 @@ func GitStatus(dir string) Git {
 		return g
 	}
 	g.Repo = true
-	if riskyGitConfig.MatchString(read(dir, ".git/config")) && !Trusted(dir) {
-		g.Branch = "hidden until trusted (repo config can run programs)"
+	if !GitTrusted(dir) {
+		// Read the branch straight from HEAD; running git would obey the
+		// repository's config, which can run programs.
+		head := strings.TrimSpace(read(gitDir(dir), "HEAD"))
+		g.Hidden, g.Branch = true, clean(strings.TrimPrefix(head, "ref: refs/heads/"))
+		if !strings.HasPrefix(head, "ref: ") && len(g.Branch) > 8 {
+			g.Branch = g.Branch[:8]
+		}
 		return g
 	}
 	for _, l := range strings.Split(git(dir, "status", "--porcelain=v1", "--branch", "--ignore-submodules=all"), "\n") {
@@ -244,16 +251,21 @@ func Procs() []Proc {
 }
 
 func LogPath(dir, command string) string {
-	n := strings.NewReplacer("/", "_", " ", "_", ":", "-").Replace(strings.TrimPrefix(dir, "/") + "__" + command)
-	if len(n) > 200 {
-		n = n[len(n)-200:]
+	return filepath.Join(StateDir(), "logs", fileName(dir+"__"+command, dir, command)+".log")
+}
+
+// fileName is readable, and the hash keeps lookalikes such as a/b_c and a/b/c apart.
+func fileName(readable string, identity ...string) string {
+	n := strings.NewReplacer("/", "_", " ", "_", ":", "-").Replace(strings.TrimPrefix(readable, "/"))
+	if len(n) > 150 {
+		n = n[len(n)-150:]
 	}
-	return filepath.Join(StateDir(), "logs", n+".log")
+	return n + "-" + digest(identity...)[:8]
 }
 
 // Start runs a command detached in its own process group, logging to a file.
 func Start(dir string, c Command) (Proc, error) {
-	if !Trusted(dir) {
+	if !Trusted(dir, c) {
 		return Proc{}, ErrUntrusted
 	}
 	defer lock()()
